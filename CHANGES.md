@@ -19,6 +19,20 @@
   Onshape: slide it left to see the model before the feature, right to see it after (the parts it changes fade out
   and its result turns solid). It starts in the middle, the feature's result see-through over the parts before it;
   double-click it to put it back there. Clicks still land on the parts before the feature wherever it is.
+- **Dragged sketch points snap and join** (#117) — a point dragged with Select now snaps to points, curves,
+  midpoints and the face's edges as a point being drawn does, with the same marker and horizontal / vertical guides,
+  and is held there when you let go: coincident with a point, on a curve, at a midpoint. Drag an arc's end onto a
+  line's end and they're joined. Hold Shift to drag without snapping. A point never snaps to its own curves, and
+  nothing is added where the sketch's other constraints won't allow it. Thanks to otaolafranc for reporting it.
+- **A closed feature's preview no longer comes back** — a feature dialog draws its preview just after each change;
+  closed in that moment (Cancel, ✓, or opening another feature), the preview could still run and draw the closed
+  feature over the view, its picks and see-through parts back after Cancel, or over the next feature opened.
+- **Pick areas and part geometry inside a sketch** (#121) — with Select, a click inside one of the sketch's areas
+  picks it (click again to take it out), and Extrude, Revolve and Sweep from the sketch (its toolbar, Shift+E /
+  Shift+W) then use just the areas picked; with none picked, all of them, as before. Parts' edges, corners and faces
+  can be picked in the sketch too, and U (or the Use button) projects them all at once: an edge as a fixed line or
+  arc, a corner as a fixed point, a face as its edges. With nothing picked, Use still lets you click edges one by
+  one. A click on empty space or Esc clears the picks. Thanks to otaolafranc for the suggestion.
 
 ## 3.1.0
 
