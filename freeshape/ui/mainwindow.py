@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from .. import kernel as K
 from .. import units as U
 from .. import features as F
+from .. import frames as FR
 from ..document import Document
 from ..assembly import AssemblyDoc
 from ..drawing import DrawingDoc
@@ -139,6 +140,26 @@ def _menu_with_big_icons(parent):
     st.setParent(m)
     m.setStyle(st)
     return m
+
+
+def sketches_used(params, sketches):
+    """The sketches a feature's params pick from (its regions', profiles', path's, axis's, points' sketches …):
+    the ids, among `sketches`, of every "sketch" a pick in them names."""
+    out = set()
+
+    def walk(v):
+        if isinstance(v, dict):
+            fid = v.get("sketch")
+            if isinstance(fid, str) and fid in sketches:
+                out.add(fid)
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, (list, tuple)):
+            for x in v:
+                walk(x)
+    walk(params)
+    return out
+
 
 class MainWindow(QMainWindow):
     def __init__(self, path=None):
@@ -264,7 +285,7 @@ class MainWindow(QMainWindow):
         tl.setSpacing(0)
         plus = QToolButton()
         plus.setText("+")
-        plus.setToolTip("Create a Part Studio, an Assembly or a Drawing")
+        plus.setToolTip("Create a Part Studio, an Assembly, a Drawing or a Group of tabs")
         plus.setFixedSize(40, 32)
         plus.setStyleSheet("QToolButton { font-size: 20px; color: #3b4250; border: none; border-right: 1px solid #d5d9de;"
                            " border-radius: 0; background: #eef0f3; }"
@@ -274,8 +295,14 @@ class MainWindow(QMainWindow):
         pm.addAction(icon("part", 16), "Create Part Studio", self.new_doc)
         pm.addAction(icon("assembly", 16), "Create Assembly", self.new_assembly)
         pm.addAction(icon("drawing", 16), "Create Drawing…", lambda: self.new_drawing())
+        pm.addSeparator()
+        pm.addAction(icon("new_folder", 16), "Create Group…", lambda: self.tab_groups.new_group())
         plus.setMenu(pm)
+        self._plus_menu = pm
         tl.addWidget(plus)
+        from .tab_groups import TabGroups
+        self.tab_groups = TabGroups(self)          # groups of tabs: buttons beside the +, their tabs off the strip
+        tl.addWidget(self.tab_groups.strip)
         tl.addWidget(self.tabs, 1)
         tl.addStretch(0)
         self.units_label = QToolButton()               # Units: millimetre ▾ — this document's length unit
@@ -579,6 +606,24 @@ class MainWindow(QMainWindow):
               lambda: F_("rib"), "gusset stiffener web"),
             C("delete_part", "Delete part", "Remove parts from the model from this point on.",
               lambda: F_("delete_part"), "remove body"),
+            C("frame", "Frame", "Structural members (tubes, angles, channels, beams or your own sketch profile) "
+              "along sketch curves and edges, with miter, butt or coped corners.", lambda: F_("frame"),
+              "weldment structural member tube profile beam truss steel"),
+            C("frame_trim", "Frame trim", "Trim frame segments against each other in ordered groups, or back to a "
+              "face or plane.", lambda: F_("frame_trim"), "weldment cut cope trim extend member"),
+            C("gusset", "Gusset", "Triangular or rectangular plates in the corners where frame segments meet.",
+              lambda: F_("gusset"), "weldment corner plate stiffener bracket"),
+            C("end_cap", "End cap", "Plates that close the open ends of frame segments: the profile's shape, a "
+              "rectangle, a circle or a plug inside the tube.", lambda: F_("end_cap"),
+              "weldment cap plate close tube end plug"),
+            C("tag_profile", "Tag profile", "Give a sketch profile its description, standard, alignment points "
+              "and cut list columns, for the frames made with it.", lambda: F_("tag_profile"),
+              "weldment custom profile standard description alignment points"),
+            C("cut_list", "Cut list", "A table of the frame segments: quantity, cut length, end angles, description "
+              "and standard, with your own columns.", lambda: F_("cut_list"),
+              "weldment table bom lengths saw quantity csv"),
+            C("cut_list_table", "Cut list table", "Open the cut list table: move or hide columns, copy it or export "
+              "CSV.", self.show_cut_list, "weldment table bom lengths csv export"),
             C("helix", "Helix", "A helix curve around an axis, a circle or a cylinder — sweep a profile along it "
               "for springs.", lambda: F_("helix"), "spiral spring coil thread curve"),
             C("compound", "Compound", "Several solids as one part, sharing the faces where they touch (glue "
@@ -851,6 +896,21 @@ class MainWindow(QMainWindow):
         self._tb(h, "plane", "Plane", F_("plane"))
         self._tb(h, "helix", "Helix — a helix curve (a path for springs and threads)", F_("helix"))
         h.addWidget(_sep())
+        # frames (structural members), as Onshape groups them: Frame on the button, the rest under its ▾ (they
+        # share the sheet metal tools' section: a divider of their own would renumber the ones after it, which
+        # saved toolbar layouts name, #45)
+        self._tb_group(h, [
+            ("frame", "Frame — structural members along sketch curves and edges (tubes, angles, beams or a sketch "
+                      "profile)", F_("frame")),
+            ("frame_trim", "Frame trim — trim segments against each other, or back to a face or plane",
+             F_("frame_trim")),
+            ("gusset", "Gusset — a plate in the corner where two segments meet", F_("gusset")),
+            ("end_cap", "End cap — close the open ends of segments", F_("end_cap")),
+            ("tag_profile", "Tag profile — a sketch profile's description, standard and alignment points",
+             F_("tag_profile")),
+            ("cut_list", "Cut list — a table of the segments: quantity, length, end angles", F_("cut_list")),
+            ("cut_list_table", "Cut list table — move or hide columns, copy the table or export CSV",
+             self.show_cut_list)])
         # sheet metal
         self._tb_group(h, [
             ("sm_base", "Sheet metal — a flat sheet from a sketch (thickness, bend radius, K-factor)", F_("sm_base")),
@@ -1069,8 +1129,9 @@ class MainWindow(QMainWindow):
         h.addWidget(_sep())
         # straight on to 3D: finish the sketch and start the feature with its regions already picked
         self._tb_group(h, [(f, tip, lambda _=False, f=f: self._feature_from_sketch(f)) for f, tip in (
-            ("extrude", "Extrude this sketch (Shift+E)"), ("revolve", "Revolve this sketch (Shift+W)"),
-            ("sweep", "Sweep this sketch — then pick the path"))])
+            ("extrude", "Extrude this sketch (Shift+E)"),
+            ("revolve", "Revolve this sketch (Shift+W) — a straight line picked first is the axis"),
+            ("sweep", "Sweep this sketch — curves picked first (joined end to end) are the path"))])
         done = QToolButton()
         done.setText("✓  Finish sketch")
         done.setStyleSheet("QToolButton { background:%s; color:white; font-weight:600; padding:5px 12px; border-radius:4px; }"
@@ -1556,6 +1617,8 @@ class MainWindow(QMainWindow):
             # the parts before it that it changes or removes: the Preview slider fades them out towards After (#94)
             self.viewport.replaced = {pid for pid in base.parts
                                       if pid not in st.parts or pid in self.viewport.see_through}
+        # the parts a Frame's path lies on are see-through, so members that sit inside them show
+        self.viewport.glass = FR.path_parts(feature["params"]) if feature["type"] == "frame" else set()
         if self.dialog is not None and getattr(self.dialog, "is_new", False):
             # Parts lists what the new feature would make, as the view shows it (#98)
             made = {pid for pid in st.parts if base is None or pid not in base.parts}
@@ -1563,14 +1626,14 @@ class MainWindow(QMainWindow):
             self.left.parts.populate(self.doc, st, made)
             self.left.parts_header.setText(f"Parts ({len(st.parts)})")
             self.left.features.set_pending_name(feature.get("name"))
-        p = feature["params"]
-        # sketches a feature uses stay visible while it is being edited
-        show = {r["sketch"] for r in p.get("regions", [])}
-        if p.get("sketch") and isinstance(p.get("sketch"), str):
-            show.add(p["sketch"])
-        ax = p.get("axis") or {}
-        if ax.get("kind") == "sketch_line":
-            show.add(ax["sketch"])
+        # sketches a feature uses stay visible while it is open (one whose picks have all been taken out too, so
+        # they can be picked again), and are seen and clicked through the parts in front of them: a cut's circle on
+        # a plane inside the block it cuts can be unpicked and picked again
+        show = self.viewport.xray_sketches | sketches_used(feature["params"], st.sketches)
+        if feature["type"] == "frame":                     # (a whole sketch as a Frame's path)
+            show |= {r for k, r in feature["params"].get("path") or [] if k == "sketch" and r in st.sketches}
+        self.viewport.xray_sketches = show
+        self.sync_xray()
         self._show_state(st, also_show=show, before=base)
         self.viewport.overlays = overlays
         self.viewport.update()
@@ -1602,10 +1665,28 @@ class MainWindow(QMainWindow):
         err = self.doc.errors.get(f["id"])
         self.status.showMessage(f"{f['name']}: {err}" if err else f"{f['name']} created" if d.is_new
                                 else f"{f['name']} updated", 6000)
+        if f["type"] == "cut_list" and d.is_new and not err:
+            self.show_cut_list(f["id"])                  # a new cut list: its table opens
 
     def cancel_dialog(self):
         self._close_dialog()
         self._show_state(self.doc.state)
+
+    def sync_xray(self):
+        """Which of the open feature's sketches can be clicked through the parts in front of them: those the box
+        being picked for has had picks in while it's open (#113). So with the profiles box active, the cut's circle
+        inside the block is unpicked and picked again; with another box active (Direction, say), a click there
+        takes the block's face as usual."""
+        vp = self.viewport
+        d = self.dialog
+        f = getattr(d, "active_field", None)
+        if f is None or not vp.xray_sketches:
+            vp.xray_pick, vp.overlay_box = set(), getattr(f, "key", None)
+            return
+        seen = d.__dict__.setdefault("_xray_seen", {})
+        box = seen.setdefault(f.key, set())
+        box |= sketches_used(list(f.items), vp.xray_sketches)
+        vp.xray_pick, vp.overlay_box = set(box), f.key
 
     def _close_dialog(self):
         if self.dialog:
@@ -1624,11 +1705,16 @@ class MainWindow(QMainWindow):
         vp.pick_handler = None
         vp.select_filter = None
         vp.overlays = []
+        vp.overlay_focus = []
+        vp.xray_sketches = set()
+        vp.xray_pick = set()
+        vp.overlay_box = None
         vp.outlines = []
         vp.manipulators = []
         vp.see_through = set()
         vp.replaced = set()
         vp.preview_mix = vp.DEFAULT_PREVIEW_MIX
+        vp.glass = set()
         vp.set_preview([])
         vp._manip_drag = None
         vp.clear_selection()
@@ -1997,12 +2083,17 @@ class MainWindow(QMainWindow):
             fid = self.sk_ctx["feature"]["id"]
             # the areas picked in it, if any (#121): just those; none picked, all of them
             points = self.sketcher.area_points() if self.sketcher is not None else []
+            # the sketch curves picked (#121): one straight line is Revolve's axis, curves joined end to end Sweep's path
+            curves = [i for i in (self.sketcher.selection if self.sketcher is not None else [])
+                      if i in self.sketcher.sk.entities and self.sketcher.sk.entities[i].get("type") != "point"]
             self.finish_sketch()
             if self.mode != "idle" or self.doc.feature(fid) is None:
                 return
             self.start_feature(ftype)
             if self.dialog is not None and not (points and self._sketch_areas_to_dialog(fid, points)):
                 self._tree_sketch_to_dialog(fid)
+            if self.dialog is not None and curves:
+                self._sketch_curves_to_dialog(fid, curves)
             return
         self.start_feature(ftype)
 
@@ -3188,6 +3279,13 @@ class MainWindow(QMainWindow):
         outline, with any holes in it) is used. Returns True if the click was used."""
         d = self.dialog
         fld = getattr(d, "active_field", None) if d is not None else None
+        if fld is not None and "sketch" in fld.want and self.mode == "dialog":
+            # a Frame's path: the sketch as one pick — the frame follows all of its curves, as they are after edits
+            if fid not in d.base_state.sketches:
+                self.status.showMessage("Pick a sketch from above this feature in the list.", 6000)
+            else:
+                fld.toggle(("sketch", fid))
+            return True
         if fld is None or "region" not in fld.want:
             return False
         sr = self.doc.state.sketches.get(fid)
@@ -3203,6 +3301,52 @@ class MainWindow(QMainWindow):
             if not any(ex[0] == "region" and ex[1].get("sketch") == fid and ex[1] == item[1] for ex in fld.items):
                 fld.toggle(item)
         return True
+
+    def _sketch_curves_to_dialog(self, fid, eids):
+        """Revolve / Sweep started from inside a sketch with curves picked (#121), as in Onshape: one straight line
+        goes in the axis box; curves that join end to end into one path go in the path box. Anything else: nothing
+        (the dialog asks for it, as before). The areas next to the axis line still go in as the profile."""
+        d = self.dialog
+        sr = d.base_state.sketches.get(fid) if d is not None else None
+        if sr is None or any(e not in sr.sketch.entities for e in eids):
+            return False
+        ents = sr.sketch.entities
+        if d.ftype == "revolve":
+            fld = d.fields.get("axis_sel")
+            if fld is None or len(eids) != 1 or ents[eids[0]].get("type") != "line":
+                return False
+            fld.toggle(("axis", {"kind": "sketch_line", "sketch": fid, "line": eids[0]}))
+            return True
+        if d.ftype == "sweep":
+            fld = d.fields.get("path")
+            if fld is None or not self._one_sketch_path(sr.sketch, eids):
+                return False
+            fld.toggle(("path", {"kind": "sketch_chain", "sketch": fid, "entity": eids[0], "only": list(eids)}))
+            return True
+        return False
+
+    @staticmethod
+    def _one_sketch_path(sk, eids):
+        """Do these sketch curves join end to end into one path (open or closed, no branches)? A closed curve on its
+        own (circle, ellipse, closed spline) is one too."""
+        from .. import sketch_ops
+        eids = list(dict.fromkeys(eids))
+        ends = {e: sketch_ops._ends(sk.entities[e]) for e in eids}
+        if len(eids) == 1:
+            return True
+        if any(v is None for v in ends.values()):
+            return False
+        # the sweep follows the chain the first curve is in (through points where just two curves meet): it must take
+        # in every curve picked, in one unbroken run
+        chain, closed = sketch_ops._chain(sk, eids[0], splines=True)
+        order = [k for k, _ in chain]
+        if not set(eids) <= set(order):
+            return False
+        picked = [k in set(eids) for k in order]
+        if all(picked):
+            return True
+        starts = sum(1 for i, p in enumerate(picked) if p and not (picked[i - 1] if (i or closed) else False))
+        return starts == 1
 
     def _sketch_areas_to_dialog(self, fid, points):
         """Put the areas of sketch fid that contain these points (world) into the dialog's box for sketch areas:
@@ -3257,6 +3401,8 @@ class MainWindow(QMainWindow):
         if f is None or self.mode != "idle":
             return
         m.addAction("Edit…", lambda: self.edit_feature(fid))
+        if f["type"] == "cut_list":
+            m.addAction("Open table", lambda: self.show_cut_list(fid))
         m.addAction("Rename…", lambda: self._rename_feature(fid))
         sel_ids = self.left.features.selected_feature_ids()
         copy_ids = sel_ids if fid in sel_ids else [fid]
@@ -4131,6 +4277,7 @@ class MainWindow(QMainWindow):
         m = QMenu(self)
         m.addAction("Rename…", lambda: self._rename_tab(i))
         m.addAction("Duplicate", lambda: self._duplicate_tab(i))
+        self.tab_groups.fill_tab_menu(m, self.tabs.tabData(i))
         m.addSeparator()
         m.addAction("Close", lambda: self.close_tab(i))
         m.exec(self.tabs.mapToGlobal(pos))
@@ -4739,7 +4886,8 @@ class MainWindow(QMainWindow):
                            ("medium", "Medium — fine for most 3D printing"),
                            ("fine", "Fine — smooth curves, bigger files"), ("custom", "Custom")):
             combo.addItem(label, key)
-        dev, ang = QDoubleSpinBox(), QDoubleSpinBox()
+        from .valuebox import select_on_click
+        dev, ang = select_on_click(QDoubleSpinBox()), select_on_click(QDoubleSpinBox())
         dev.setDecimals(3)
         dev.setRange(0.001, 10.0)
         dev.setSingleStep(0.01)
@@ -4843,6 +4991,25 @@ class MainWindow(QMainWindow):
         t.show()
         t.raise_()
         t.activateWindow()
+
+    # ------------------------------------------------------------------ cut list table
+    def show_cut_list(self, fid=None):
+        """Frame ▾ → Cut list table: the table a Cut list feature made (fid: which one; none: the latest)."""
+        if self.is_asm or self.is_dwg or self.doc is None:
+            return None
+        from .frames_ui import CutListTable
+        t = getattr(self, "_cut_list_table", None)
+        if t is not None and (t.doc is not self.doc or not t.isVisible()):
+            t.close()
+            t = None
+        if t is None:
+            t = self._cut_list_table = CutListTable(self, fid)
+        elif fid:
+            t._choose(fid)
+        t.show()
+        t.raise_()
+        t.activateWindow()
+        return t
 
     # ------------------------------------------------------------------ copy / paste features
     def copy_features(self, fids=None):
