@@ -15,12 +15,21 @@ def _click(app, w, x=6):
     app.processEvents()
 
 
+def _active(app, w):
+    """Show w and wait until it is the active window: on a real display a click that lands before that gives the
+    box its focus only once the window turns active, not from the mouse."""
+    from PySide6.QtTest import QTest
+    w.show()
+    w.raise_()
+    w.activateWindow()
+    assert QTest.qWaitForWindowActive(w)
+    app.processEvents()
+
+
 def _shown(app):
     from test_nav import _window
     app, w, vp = _window()
-    w.show()
-    w.activateWindow()
-    app.processEvents()
+    _active(app, w)
     return app, w, vp
 
 
@@ -77,8 +86,7 @@ def test_a_drag_across_part_of_the_value_keeps_just_that_part():
     other, ed = QLineEdit("x"), select_on_click(QLineEdit("123456"))
     lay.addWidget(other)
     lay.addWidget(ed)
-    top.show()
-    top.activateWindow()
+    _active(app, top)
     other.setFocus()
     app.processEvents()
     y = ed.height() // 2
@@ -100,8 +108,7 @@ def test_spin_boxes_and_the_section_offset_do_it_too():
     sb.setValue(12.5)
     lay.addWidget(other)
     lay.addWidget(sb)
-    top.show()
-    top.activateWindow()
+    _active(app, top)
     other.setFocus()
     app.processEvents()
     _click(app, sb.lineEdit(), 4)

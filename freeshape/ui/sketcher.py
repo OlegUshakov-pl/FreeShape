@@ -255,9 +255,34 @@ class Sketcher:
         self._rectangle_snap_cache = None
         # sketch patterns: "select" what to repeat, "place" the direction / centre, "second" direction
         self._pat = {"step": "select", "start": None}
+        # the Line tool's first click, until a segment is drawn from it: (its undo step, did it make the start point)
+        self._line_start = None
+
+    def drop_unused_line_start(self):
+        """A line begun (its first click) with no segment drawn from it: take that click back, so that cancelling a
+        line leaves nothing behind (#116): not the start point, nor what held it where it snapped (its constraints,
+        the copy of a part's edge it was put on)."""
+        if self._line_start is None:
+            return                              # (no line begun, or a segment has been drawn from its start)
+        pid = self.chain_anchor
+        step, made = self._line_start
+        self._reset_tool_state()
+        if self.undo_stack and self.undo_stack[-1] is step:
+            self.undo_stack.pop()               # nothing else has changed since the click: undo it (with no redo)
+            if not made:
+                return                          # (it began on a point that was there: the click changed nothing)
+            self.sk = Sketch.from_dict(step)
+        elif made and pid in self.sk.points and not any(pid in self.sk.entity_points(e) for e in self.sk.entities):
+            self.sk.delete([pid])               # (something else has changed since: just the point and what's on it)
+        else:
+            return
+        alive = set(self.sk.points) | set(self.sk.entities) | {c["id"] for c in self.sk.constraints}
+        self.selection = [i for i in self.selection if i in alive]
+        self.changed(True)
 
     def set_tool(self, tool):
         self._end_editor()
+        self.drop_unused_line_start()
         if tool == "use" and self.tool == "select" and self.use_picked():
             return                       # parts' edges / faces picked first: Use (U) projects them, as in Onshape (#121)
         if tool != "select":
@@ -476,6 +501,8 @@ class Sketcher:
         if anchor_uv is not None:
             cands.append((None, np.asarray(anchor_uv, float)))
         for ref in self._infer_src:
+            if SS.ref_uses(ref, exclude):
+                continue                    # (a dragged point isn't lined up with itself, or what moves with it)
             s_uv = self._src_uv(ref)
             if s_uv is not None:
                 cands.append((ref, s_uv))
@@ -804,7 +831,7 @@ class Sketcher:
 
     def _drag_point_snap(self, vp, x, y, pid):
         """(uv, snap) for point pid dragged to screen (x, y): snapped to a point, curve, midpoint … if one is near,
-        else (the plain mouse position, None). The horizontal / vertical guides show but add nothing."""
+        else (the mouse position, on any horizontal / vertical guide it is near, None)."""
         uv, snap = self.snap(vp, x, y, exclude=self._drag_exclude(pid))
         if snap is not None and snap[0] == "tan":
             snap = ("on", snap[1])
@@ -834,6 +861,34 @@ class Sketcher:
             sk.__dict__.update(Sketch.from_dict(saved).__dict__)
             sk.solve(ignore=bad0)
             self._flash(vp, "Not joined there: the sketch's other constraints don't allow it")
+
+    def _keep_true_guides(self, vp, pid):
+        """After a drag's solve: the marker sits on the point where it really is (its constraints may keep it from
+        the mouse), and only the guides it is really level with or above / below stay (#151)."""
+        q = np.array(self.sk.points[pid], float)
+        self.cursor_uv = q
+        P = np.array(self.scr(vp, q), float)
+        off = lambda ref_uv, axis: SS.axis_distance(lambda a: self.scr(vp, a), ref_uv, P, axis)
+        self.infer_hits = [(s, a) for s, a in self.infer_hits if a not in ("H", "V") or off(s, a) <= 1.0]
+        kept = {a for _s, a in self.infer_hits}
+        self._infer_cons = [(t, ref) for t, ref in self._infer_cons if ("H" if t == "horizontal" else "V") in kept]
+
+    def _hold_to_guides(self, pid, cons, bad0=()):
+        """A dragged point let go on a horizontal / vertical guide: constrained to the point the guide comes from, as
+        a point drawn there would be (#151). A guide the sketch's other constraints already keep it on, or won't
+        allow, adds nothing."""
+        for ctype, ref in cons:
+            sk = self.sk
+            saved = sk.to_dict()
+            src = self._source_point(ref)
+            if src is None or src == pid:
+                continue
+            sk.solve(ignore=bad0)
+            free = sk.status.get("dof", 0)
+            c = sk.add_constraint(ctype, src, pid)
+            if not self._solve_without_new_failures(bad0, keep=[c["id"]]) or sk.status.get("dof", 0) >= free:
+                sk.__dict__.update(Sketch.from_dict(saved).__dict__)
+                sk.solve(ignore=bad0)
 
     # ---- picked with Select besides the sketch's own points and curves (#121): its areas (the blue regions), for
     # Extrude / Revolve / Sweep from the sketch to use, and parts' edges, corners and faces, for Use (U) to project.
@@ -898,6 +953,20 @@ class Sketcher:
         except Exception:
             pk = None
         return ("model", pk) if pk is not None else None
+
+    def _other_hover(self, vp, x, y):
+        """With Select, what a click on something other than the sketch's own points and curves would pick (one of
+        its areas, a part's corner, edge or face), as the view's hover: it lights up yellow first, as the curves do
+        (#121)."""
+        target = self._other_pick(vp, x, y)
+        if target is None:
+            return None
+        kind, val = target
+        if kind == "area":
+            from .viewport import Pick
+            ri = self._area_index(vp, val)
+            return Pick("region", (self.fid, ri)) if ri is not None else None
+        return val
 
     def _toggle_other_pick(self, vp, target):
         kind, val = target
@@ -1129,7 +1198,7 @@ class Sketcher:
             # curve, midpoint …; held there when let go. Shift: no snapping, as when drawing (#117)
             self._snap_disabled = bool(e is not None and e.modifiers() & Qt.ShiftModifier)
             s_uv, snap = self._drag_point_snap(vp, x, y, i)
-            d["snap"] = snap
+            d["snap"], d["cons"] = snap, ()
             target = np.asarray(s_uv, float) if s_uv is not None and (snap is not None or self.infer_hits) else \
                 np.array(base.points[i]) + delta
             self.cursor_uv, self.snap_info = target, snap
@@ -1156,6 +1225,9 @@ class Sketcher:
                 if eid in sk.entities and "r" in ent:
                     sk.entities[eid]["r"] = ent["r"]
             sk.solve(ignore=d.get("bad0", ()))
+        if kind == "point":
+            self._keep_true_guides(vp, i)
+            d["cons"] = tuple(self._infer_cons)
         self._notify_change(False)
 
     def _box_pick(self, vp, box, additive):
@@ -1208,6 +1280,8 @@ class Sketcher:
             if d.get("pushed"):
                 if d["kind"] == "point" and d.get("snap") is not None:
                     self._hold_dragged(vp, d["id"], d["snap"], d.get("bad0", ()))     # (#117)
+                if d["kind"] == "point" and d.get("cons"):
+                    self._hold_to_guides(d["id"], d["cons"], d.get("bad0", ()))       # (#151)
                 self.snap_info, self.infer_hits, self.model_hover = None, [], None
                 self.changed(True)
             elif d.get("toggle") and not moved:
@@ -1265,6 +1339,10 @@ class Sketcher:
             self.hover = self._id_of(self.hit(vp, x, y, kinds))
         else:
             self.hover = None
+        if self.tool == "select":
+            vp.hover = self._other_hover(vp, x, y) if self.hover is None else None
+        elif self.tool not in ("use_intersect", "dimension", "use"):
+            vp.hover = None                     # (left from Select)
         if self.tool == "use_intersect":
             vp.hover = vp.pick(x, y, kinds={"face"})
         if self.tool in ("dimension", "use"):
@@ -1307,6 +1385,7 @@ class Sketcher:
                 self.edit_dimension(vp, c)
                 return
         if self.tool == "line":
+            self.drop_unused_line_start()
             self.chain_anchor = None
             self.temp = []
 
@@ -1325,6 +1404,7 @@ class Sketcher:
                 self._pat["step"] = "select"
             return
         if self.temp or self.chain_anchor is not None or self.dim_first or self.cons_picks:
+            self.drop_unused_line_start()
             self._reset_tool_state()
             self.selection = []
         elif had_editor:
@@ -1356,8 +1436,9 @@ class Sketcher:
             self.delete_selection()
             return True
         if k == Qt.Key_Space and not e.modifiers():
-            self.selection = []                  # Space deselects everything
+            self.selection = []                  # Space deselects everything: the areas and part picks too (#121)
             self.cons_picks = []
+            self.clear_other_picks(vp)
             return True
         if e.modifiers() & Qt.ControlModifier:
             if k == Qt.Key_Z:
@@ -1600,7 +1681,9 @@ class Sketcher:
         if t == "line":
             if self.chain_anchor is None:
                 self.push_undo()
+                step = self.undo_stack[-1]
                 self.chain_anchor = self._point_at(uv, snap, icons)
+                self._line_start = (step, self.chain_anchor not in step["points"])   # (a new point, or one snapped to)
                 self._pending_line_start_new = snap is None
                 self.temp = ["started"]
                 return True
@@ -1613,6 +1696,7 @@ class Sketcher:
             if a == b:
                 return True
             lid = sk.add_line(a, b, cons)
+            self._line_start = None             # (a segment drawn from it: the start is there to stay)
             if self.infer_tan and self.infer_tan in sk.entities:
                 sk.add_constraint("tangent", lid, self.infer_tan)
             if self.infer == "H":

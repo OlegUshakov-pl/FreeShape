@@ -3,6 +3,27 @@
 
 ## Unreleased
 
+- **Seven more languages** (#148) — View ▸ Language chooses the language FreeShape starts in: German, Spanish, French,
+  Italian, Japanese, Russian or Simplified Chinese, as well as English. Translated so far: the menus, home screen,
+  side panels, tool search, every toolbar, all the feature dialogs, the S menu and Customize toolbar. Messages and the
+  Assembly, Drawing and Simulation panels are still in English. Every language says "(unchecked)" until a native
+  speaker has been through it: corrections are very welcome, see [docs/TRANSLATING.md](docs/TRANSLATING.md). Thanks to
+  asa4321 for asking and offering to check the Japanese, and to mirivlad, whose PR #58 showed the way.
+- **Long labels in dialogs are no longer cut off** — they wrap, and a dialog opens wider when a tick box needs it
+  ("Tangent propagation…" in Fillet and Chamfer, "Keep orientation…" in Curve pattern).
+- **A sketch point dragged onto a yellow guide stays there** (#151) — let go of a point or a circle's centre on a
+  horizontal or vertical guide and the Horizontal / Vertical constraint is added, as it already was for a point being
+  drawn; before, the guide showed but nothing was added. Nothing is added where the sketch's constraints already keep
+  it level, or don't allow it, and Shift drags without guides. The dot also stays on a point its constraints hold,
+  rather than following the mouse and jumping back when let go. Thanks to otaolafranc for reporting it.
+
+## 3.2.0
+
+**FreeShape 3.2: frames, and the community's first big round.** Structural frames after Onshape's (members along
+sketches and edges, trims, gussets, end caps and a cut list); tab groups; a toolbar you can lay out yourself; a
+preview slider in every feature; and in sketches, select first and then press the tool, as in Onshape. Most of it
+came from contributors: thanks to CebirSoftware, Tanops and otaolafranc.
+
 - **Frames** (PR #127 by CebirSoftware) — a *Frame* group in the Part Studio toolbar, after Onshape's frame tools. **Frame** sweeps a profile
   along sketch curves, edges, vertices and the edges of picked faces, parts and whole sketches: a library of standard
   sections (square, rectangular and round tube, angle, UPN channel, IPE / HEA / HEB beams, flat, square and round bar,
@@ -75,12 +96,17 @@
   Shift+W) then use just the areas picked; with none picked, all of them, as before. Parts' edges, corners and faces
   can be picked in the sketch too, and U (or the Use button) projects them all at once: an edge as a fixed line or
   arc, a corner as a fixed point, a face as its edges. With nothing picked, Use still lets you click edges one by
-  one. A click on empty space or Esc clears the picks. Thanks to otaolafranc for the suggestion.
+  one. What a click would pick lights up under the mouse first, as the sketch's curves do. A click on empty space,
+  Esc or Space clears the picks. Thanks to otaolafranc for the suggestion and for testing it.
 - **Revolve axis and Sweep path picked in the sketch** (#121) — as in Onshape, pick first, then press the tool: with
   one straight sketch line picked, Revolve from the sketch (its toolbar, Shift+W) takes that line as the axis, and
   the areas, including any the line is a side of, are still the profile; with sketch curves picked that join end
   to end, Sweep from the sketch takes them as the path. Anything else picked (two lines, a circle, curves that don't
   join) leaves the axis or path for you to pick, as before. Thanks to otaolafranc for the suggestion.
+- **A line begun and cancelled leaves nothing behind** (#116, PR #133 by Tanops) — with the Line tool, the first
+  click's point stayed in the sketch if the line was then cancelled, with whatever held it where it snapped (a
+  constraint on a curve or a part's edge). Now Esc, another tool, a double-click or finishing the sketch takes the
+  click back, and leaves no empty undo step. Thanks to otaolafranc for reporting it.
 
 ## 3.1.0
 
