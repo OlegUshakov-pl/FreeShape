@@ -168,6 +168,22 @@
         <translation>Borrar selección</translation>
     </message>
     <message>
+        <source>Locked: clicks in the view only add to this box. Click to unlock</source>
+        <translation>Bloqueado: los clics en la vista solo añaden a este cuadro. Haga clic para desbloquear</translation>
+    </message>
+    <message>
+        <source>Lock: clicks in the view only add to this box, never take a pick out</source>
+        <translation>Bloquear: los clics en la vista solo añaden a este cuadro, nunca quitan una selección</translation>
+    </message>
+    <message>
+        <source>Colour each pick</source>
+        <translation>Colorear cada selección</translation>
+    </message>
+    <message>
+        <source>Lock: only add picks</source>
+        <translation>Bloquear: solo añadir</translation>
+    </message>
+    <message>
         <source>{label} — its reference could not be found. Click × to remove it</source>
         <translation>{label} — no se encontró su referencia. Haga clic en × para quitarla</translation>
     </message>
@@ -938,6 +954,18 @@
         <translation>Superficies brillantes</translation>
     </message>
     <message>
+        <source>Selected colour</source>
+        <translation>Color de selección</translation>
+    </message>
+    <message>
+        <source>Under the mouse colour</source>
+        <translation>Color bajo el ratón</translation>
+    </message>
+    <message>
+        <source>Default highlight colours</source>
+        <translation>Colores de resaltado predeterminados</translation>
+    </message>
+    <message>
         <source>FreeShape will be in {language} the next time you start it.</source>
         <translation>FreeShape estará en {language} la próxima vez que lo inicie.</translation>
     </message>
@@ -1240,6 +1268,18 @@
     <message>
         <source>Angle (between neighbouring facets)</source>
         <translation>Ángulo (entre facetas vecinas)</translation>
+    </message>
+    <message>
+        <source>Copied {n} sketch item(s) — Ctrl+V pastes them, following the mouse</source>
+        <translation>{n} elemento(s) del croquis copiado(s): Ctrl+V los pega y siguen al ratón</translation>
+    </message>
+    <message>
+        <source>Select sketch curves or points to copy them</source>
+        <translation>Seleccione curvas o puntos del croquis para copiarlos</translation>
+    </message>
+    <message>
+        <source>Click to place the copy — Esc takes it away</source>
+        <translation>Haga clic para colocar la copia; Esc la quita</translation>
     </message>
     <message>
         <source>Click to show all the measurements of the selection</source>
@@ -4793,6 +4833,14 @@
     <message>
         <source>Frames</source>
         <translation>Estructuras</translation>
+    </message>
+    <message>
+        <source>Projected: follows the part edge it came from</source>
+        <translation>Proyectado: sigue a la arista de la pieza de la que procede</translation>
+    </message>
+    <message>
+        <source>Intersected: follows the face it came from</source>
+        <translation>Intersecado: sigue a la cara de la que procede</translation>
     </message>
 </context>
 </TS>

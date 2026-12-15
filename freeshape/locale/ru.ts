@@ -168,6 +168,22 @@
         <translation>Очистить выбор</translation>
     </message>
     <message>
+        <source>Locked: clicks in the view only add to this box. Click to unlock</source>
+        <translation>Заблокировано: щелчки в виде только добавляют в это поле. Щёлкните, чтобы разблокировать</translation>
+    </message>
+    <message>
+        <source>Lock: clicks in the view only add to this box, never take a pick out</source>
+        <translation>Заблокировать: щелчки в виде только добавляют в это поле и никогда не убирают выбранное</translation>
+    </message>
+    <message>
+        <source>Colour each pick</source>
+        <translation>Раскрасить каждый выбор</translation>
+    </message>
+    <message>
+        <source>Lock: only add picks</source>
+        <translation>Блокировка: только добавлять</translation>
+    </message>
+    <message>
         <source>{label} — its reference could not be found. Click × to remove it</source>
         <translation>{label} — опора не найдена. Нажмите ×, чтобы убрать</translation>
     </message>
@@ -938,6 +954,18 @@
         <translation>Блестящие поверхности</translation>
     </message>
     <message>
+        <source>Selected colour</source>
+        <translation>Цвет выбранного</translation>
+    </message>
+    <message>
+        <source>Under the mouse colour</source>
+        <translation>Цвет под мышью</translation>
+    </message>
+    <message>
+        <source>Default highlight colours</source>
+        <translation>Цвета выделения по умолчанию</translation>
+    </message>
+    <message>
         <source>FreeShape will be in {language} the next time you start it.</source>
         <translation>При следующем запуске язык FreeShape: {language}.</translation>
     </message>
@@ -1240,6 +1268,18 @@
     <message>
         <source>Angle (between neighbouring facets)</source>
         <translation>Угол (между соседними гранями сетки)</translation>
+    </message>
+    <message>
+        <source>Copied {n} sketch item(s) — Ctrl+V pastes them, following the mouse</source>
+        <translation>Скопировано элементов эскиза: {n} — Ctrl+V вставляет их, они следуют за мышью</translation>
+    </message>
+    <message>
+        <source>Select sketch curves or points to copy them</source>
+        <translation>Выберите кривые или точки эскиза, чтобы скопировать их</translation>
+    </message>
+    <message>
+        <source>Click to place the copy — Esc takes it away</source>
+        <translation>Щёлкните, чтобы разместить копию — Esc убирает её</translation>
     </message>
     <message>
         <source>Click to show all the measurements of the selection</source>
@@ -4793,6 +4833,14 @@
     <message>
         <source>Frames</source>
         <translation>Каркасы</translation>
+    </message>
+    <message>
+        <source>Projected: follows the part edge it came from</source>
+        <translation>Спроецировано: следует за ребром детали, из которого получено</translation>
+    </message>
+    <message>
+        <source>Intersected: follows the face it came from</source>
+        <translation>Пересечение: следует за гранью, из которой получено</translation>
     </message>
 </context>
 </TS>

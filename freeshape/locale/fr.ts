@@ -168,6 +168,22 @@
         <translation>Effacer les sélections</translation>
     </message>
     <message>
+        <source>Locked: clicks in the view only add to this box. Click to unlock</source>
+        <translation>Verrouillé : les clics dans la vue ne font qu’ajouter à cette case. Cliquez pour déverrouiller</translation>
+    </message>
+    <message>
+        <source>Lock: clicks in the view only add to this box, never take a pick out</source>
+        <translation>Verrouiller : les clics dans la vue ne font qu’ajouter à cette case, sans jamais retirer une sélection</translation>
+    </message>
+    <message>
+        <source>Colour each pick</source>
+        <translation>Colorer chaque sélection</translation>
+    </message>
+    <message>
+        <source>Lock: only add picks</source>
+        <translation>Verrouiller : ajouter seulement</translation>
+    </message>
+    <message>
         <source>{label} — its reference could not be found. Click × to remove it</source>
         <translation>{label} — référence introuvable. Cliquez sur × pour la retirer</translation>
     </message>
@@ -938,6 +954,18 @@
         <translation>Surfaces brillantes</translation>
     </message>
     <message>
+        <source>Selected colour</source>
+        <translation>Couleur de sélection</translation>
+    </message>
+    <message>
+        <source>Under the mouse colour</source>
+        <translation>Couleur sous la souris</translation>
+    </message>
+    <message>
+        <source>Default highlight colours</source>
+        <translation>Couleurs de surbrillance par défaut</translation>
+    </message>
+    <message>
         <source>FreeShape will be in {language} the next time you start it.</source>
         <translation>FreeShape sera en {language} au prochain démarrage.</translation>
     </message>
@@ -1240,6 +1268,18 @@
     <message>
         <source>Angle (between neighbouring facets)</source>
         <translation>Angle (entre facettes voisines)</translation>
+    </message>
+    <message>
+        <source>Copied {n} sketch item(s) — Ctrl+V pastes them, following the mouse</source>
+        <translation>{n} élément(s) d’esquisse copié(s) — Ctrl+V les colle, ils suivent la souris</translation>
+    </message>
+    <message>
+        <source>Select sketch curves or points to copy them</source>
+        <translation>Sélectionnez des courbes ou des points de l’esquisse pour les copier</translation>
+    </message>
+    <message>
+        <source>Click to place the copy — Esc takes it away</source>
+        <translation>Cliquez pour poser la copie — Échap la retire</translation>
     </message>
     <message>
         <source>Click to show all the measurements of the selection</source>
@@ -4793,6 +4833,14 @@
     <message>
         <source>Frames</source>
         <translation>Ossatures</translation>
+    </message>
+    <message>
+        <source>Projected: follows the part edge it came from</source>
+        <translation>Projeté : suit l’arête de pièce dont il provient</translation>
+    </message>
+    <message>
+        <source>Intersected: follows the face it came from</source>
+        <translation>Intersecté : suit la face dont il provient</translation>
     </message>
 </context>
 </TS>

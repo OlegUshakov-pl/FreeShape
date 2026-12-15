@@ -222,6 +222,9 @@ class ModelState:
     frames: dict = field(default_factory=dict)
     # sketch feature id -> its Tag profile (standard, description, columns, alignment points)
     profile_tags: dict = field(default_factory=dict)
+    # Extrude cuts that missed everything the way they were set, so went the other way (run_extrude): feature ids.
+    # The Extrude dialog turns its "Opposite direction" on for one, so its arrow shows where the cut goes (#143)
+    turned: set = field(default_factory=set)
     # Cut list feature id -> its table
     cut_lists: dict = field(default_factory=dict)
 
@@ -230,7 +233,8 @@ class ModelState:
                           dict(self.vars), dict(self.sheet), dict(self.history), dict(self.measured),
                           dict(self.var_kinds), dict(self.connectors), dict(self.part_seq), self.legacy_map,
                           dict(self.blends), dict(self.names), frames=dict(self.frames),
-                          profile_tags=dict(self.profile_tags), cut_lists=dict(self.cut_lists))
+                          profile_tags=dict(self.profile_tags), cut_lists=dict(self.cut_lists),
+                          turned=set(self.turned))
 
     def new_part(self, shape, fid, color=DEFAULT_COLOR):
         self.part_counter += 1
@@ -1141,6 +1145,9 @@ def run_sketch(state, f):
     p = f["params"]
     plane = resolve_plane(state, p["plane"])
     sk = Sketch.from_dict(p["sketch"])
+    # projected part edges go where their edges are now (#123)
+    from .sketch_links import follow_links
+    linked = follow_links(sk, state, plane)
     # dimensions driven by variables are re-evaluated and the sketch re-solved
     driven = [c for c in sk.constraints if isinstance(c.get("expr"), str)]
     from .expr import eval_text, text_problem
@@ -1153,7 +1160,7 @@ def run_sketch(state, f):
             bad = [n for n in var_names(c["expr"]) if n not in state.vars]
             raise K.KernelError(f"Unknown variable #{bad[0]}" if bad else f"Can't read '{c['expr']}'")
         c["value"] = val
-    if driven and not sk.solve():
+    if (driven or linked) and not sk.solve():
         # a variable gave a dimension a value the sketch can't take (it would break its other constraints): say so,
         # rather than building regions from geometry that doesn't match its own dimensions. (A clash the sketch
         # already had, among dimensions no variable drives, is left as it was before.)
@@ -1161,6 +1168,9 @@ def run_sketch(state, f):
         if failing:
             dims = ", ".join(f"'{c['expr']}'" for c in failing[:3]) + (" …" if len(failing) > 3 else "")
             raise K.KernelError(f"The sketch can't be solved with these variable values — check dimension {dims}")
+        if linked:
+            raise K.KernelError("The sketch can't follow the part edges it projects — check its dimensions and "
+                                "constraints")
     for e in sk.entities.values():             # text that comes from variables: "PN-" + #part
         if e["type"] == "text" and e.get("expr"):
             try:
@@ -1355,6 +1365,7 @@ def run_extrude(state, f):
             alt = make(-d)
             if any(K.intersects(t.shape, alt) for t in targets):
                 body = alt
+                state.turned.add(f["id"])
     from . import naming
     naming.note_sweep(state, f["id"], body, p, normal=n)
     BO.apply(state, body, dict(p, op=op), f["id"])

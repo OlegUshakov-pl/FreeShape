@@ -19,6 +19,8 @@ from . import smart_snap as SS
 from .icons import CONSTRAINT_GLYPHS
 from .numparse import parse_number, fmt, has_vars
 from .. import sketch_ops as OPS
+from .. import sketch_links as LINKS
+from ..i18n import tr
 
 DRAW_TOOLS = {"line", "line_mid", "rect", "center_rect", "rect3", "hexagon", "polygon", "polygon_out", "circle", "arc3", "arc_center", "arc_tan", "conic", "point", "spline", "spline_cp", "ellipse", "ellipse_arc", "text"}
 
@@ -231,6 +233,8 @@ class Sketcher:
         self._box = None
         self.area_picks = []        # the sketch's areas picked with Select: a point (uv) inside each (#121)
         self._press_target = None   # an area or part's edge / face pressed on, picked on let-go if it's a click
+        self._paste = None          # #145: {"ids", "at"} — a copy just pasted, following the mouse until a click
+        self._swallow_release = False
         self._last_vp = None
         self.cursor_uv = None
         self.snap_info = None
@@ -280,8 +284,57 @@ class Sketcher:
         self.selection = [i for i in self.selection if i in alive]
         self.changed(True)
 
+    # ---- #145: Ctrl+C / Ctrl+V of sketch geometry, as Onshape: the copy follows the mouse until a click puts it down
+    CLIP = None                     # what was copied (sketch_ops.copy_for_clipboard), kept for any sketch
+
+    def copy_selection(self) -> int:
+        """Ctrl+C: the selected curves and points go on the sketch clipboard. Returns how many."""
+        clip = OPS.copy_for_clipboard(self.sk, self.selection)
+        if clip is None:
+            return 0
+        Sketcher.CLIP = clip
+        return len(clip["ents"])
+
+    def paste(self, vp=None) -> int:
+        """Ctrl+V: a copy of what was copied, its middle under the mouse (or where it was, with the mouse
+        elsewhere), following the mouse until a click puts it down; Esc takes it away. Returns how many pieces."""
+        clip = Sketcher.CLIP
+        if not clip:
+            return 0
+        self._finish_paste()
+        if self.tool != "select":
+            self.set_tool("select")
+        at = self.cursor_uv if self.cursor_uv is not None else clip["anchor"]
+        self.push_undo()
+        ids = OPS.paste(self.sk, clip, at)
+        if not ids:
+            self.undo_stack.pop()
+            return 0
+        self.selection = list(ids)
+        self._paste = {"ids": ids, "at": np.asarray(at, float)}
+        self.changed(False)
+        return len(ids)
+
+    def _move_paste(self, uv):
+        pz = self._paste
+        if pz is None or uv is None:
+            return
+        d = np.asarray(uv, float) - pz["at"]
+        if not np.any(d):
+            return
+        pts = {q for i in pz["ids"] if i in self.sk.entities for q in self.sk.entity_points(i)}
+        for q in pts:
+            self.sk.points[q] = [float(v) for v in self.sk.P(q) + d]
+        pz["at"] = np.asarray(uv, float)
+
+    def _finish_paste(self):
+        if self._paste is not None:
+            self._paste = None
+            self.changed(True)
+
     def set_tool(self, tool):
         self._end_editor()
+        self._finish_paste()
         self.drop_unused_line_start()
         if tool == "use" and self.tool == "select" and self.use_picked():
             return                       # parts' edges / faces picked first: Use (U) projects them, as in Onshape (#121)
@@ -359,6 +412,7 @@ class Sketcher:
             self._replace(Sketch.from_dict(self.redo_stack.pop()))
 
     def _replace(self, sk):
+        self._paste = None
         self.sk = sk
         self.selection = []
         self._reset_tool_state()
@@ -1041,6 +1095,11 @@ class Sketcher:
     # ================================================================== mouse
     def mouse_press(self, vp, x, y, e) -> bool:
         self._end_editor()
+        if self._paste is not None:                # the pasted copy goes down here
+            self._move_paste(self.uv(vp, x, y))
+            self._finish_paste()
+            self._swallow_release = True
+            return True
         if self._pat.pop("swallow", False):        # this click only closed the first direction's box
             return True
         if getattr(self, "_flashing", False):
@@ -1182,6 +1241,11 @@ class Sketcher:
             for c in sk.constraints:
                 if c["id"] == i:
                     c["pos"] = uv.tolist()
+                    if c["type"] == "angle" and not c.get("expr"):
+                        # dragged into another corner: it measures that corner's angle now, as Onshape (#138)
+                        corner = sk.angle_corner(c["refs"][0], c["refs"][1], uv)
+                        if corner is not None:
+                            c["sides"], c["value"] = list(corner[0]), float(corner[1])
             self._notify_change(False)
             return
         # restore original then apply the drag delta (avoids drift)
@@ -1260,6 +1324,9 @@ class Sketcher:
                 self.selection.append(i)
 
     def mouse_release(self, vp, x, y, e, moved):
+        if self._swallow_release:                  # (the click that put a paste down)
+            self._swallow_release = False
+            return
         if self._box_start is not None:
             box, self._box, self._box_start = self._box, None, None
             target, self._press_target = getattr(self, "_press_target", None), None
@@ -1300,6 +1367,11 @@ class Sketcher:
         the same item with the select tool), so the view needn't be redrawn for every mouse move."""
         before = (self.hover, getattr(vp, "hover", None), getattr(self, "_dim_over_item", None))
         self._pat.pop("swallow", None)
+        if self._paste is not None:
+            uv = self.uv(vp, x, y)
+            self.cursor_uv = uv
+            self._move_paste(uv)
+            return True
         self._mouse_move(vp, x, y, e)
         if self.tool in PATTERN_TOOLS and self.selection:
             return True                                      # (what to do next follows the mouse)
@@ -1392,6 +1464,13 @@ class Sketcher:
     def escape(self):
         had_editor = self._editor is not None
         self._end_editor()
+        if self._paste is not None:                # Esc: the copy just pasted goes again
+            self._paste = None
+            self.undo()
+            if self.redo_stack:
+                self.redo_stack.pop()              # (nothing to redo: it was never put down)
+            self._notify_change(True)
+            return
         if self.tool in ("spline", "spline_cp") and len(self.temp) >= 2:
             self._finish_spline()             # Esc keeps the curve drawn so far, like the line chain
             return
@@ -2263,6 +2342,10 @@ class Sketcher:
         c = sk.add_constraint(ctype, *refs, value=float(val))
         if pos is not None:
             c["pos"] = [float(pos[0]), float(pos[1])]
+            if ctype == "angle":
+                corner = sk.angle_corner(refs[0], refs[1], pos)
+                if corner is not None:
+                    c["sides"] = list(corner[0])
         if not self._solve_without_new_failures(bad0, keep={c["id"]}) or sk.status.get("dof", 0) >= dof_before:
             # it would fight the other dimensions (or just repeat them): leave the sketch as it was and say so
             self._restore_geometry(saved)
@@ -2322,9 +2405,11 @@ class Sketcher:
                     val = _pt_line_dist(sk.P(e2["p1"]), sk.P(e1["p1"]), sk.P(e1["p2"]))
                 else:
                     ctype, refs = "angle", [a, b]
-                    cosv = abs(d1 @ d2) / (np.linalg.norm(d1) * np.linalg.norm(d2))
                     dt = (d1 @ d2) / (np.linalg.norm(d1) * np.linalg.norm(d2))
                     val = math.degrees(math.atan2(cr, dt))
+                    corner = sk.angle_corner(a, b, pos) if pos is not None else None
+                    if corner is not None:
+                        val = corner[1]                 # the angle of the corner it's placed in (#138)
             elif "line" in (ta, tb):
                 line, other, to = (a, b, tb) if ta == "line" else (b, a, ta)
                 p = ptof(other, to)
@@ -2984,62 +3069,44 @@ class Sketcher:
         if shape is None:
             return None
         edge = K.edges(shape)[ei]
-        info = K.edge_info(edge)
+        geo = LINKS.project_edge(edge, self.plane)
+        if geo is None:
+            self._flash(vp, "Only straight or circular edges can be used here")
+            return None
+        try:                       # which edge it came from, so it follows the part when that changes (#123)
+            from ..features import make_ref
+            ref = make_ref(pid, edge, "edge", shape)
+        except Exception:
+            ref = None
         sk = self.sk
         cons = self.construction if construction is None else construction
-        n = np.asarray(self.plane.normal, float)
-        poly = np.asarray(K.discretize_edge(edge), float)
-        uvs = np.array([self.plane.to_local(q) for q in poly]) if len(poly) else np.zeros((0, 2))
         if undo:
             self.push_undo()
-        out = None
-        if "r" in info and abs(abs(np.asarray(info["axis"]) @ n) - 1) < 1e-6:
-            c = np.array(self.plane.to_local(info["center"]))
-            pc = sk.add_point(*c)
-            sk.add_constraint("fix", pc, value=c.tolist())
-            if len(poly) > 1 and np.linalg.norm(poly[0] - poly[-1]) > 1e-6:
-                # partial circular edge: an arc
-                p0, p1, mid = uvs[0], uvs[-1], uvs[len(uvs) // 2]
-                a, b = sk.add_point(*p0), sk.add_point(*p1)
-                if not _ccw_contains(c, p0, p1, mid):
-                    a, b = b, a
-                out = sk.add_arc(pc, a, b, cons)
-                for p_ in (a, b):
-                    sk.add_constraint("fix", p_, value=list(sk.P(p_)))
-            else:
-                out = sk.add_circle(pc, info["r"], cons)
-                sk.add_constraint("radius", out, value=info["r"])
-        elif len(uvs) >= 2:
-            # anything whose outline on the sketch plane is straight: a line between its two extreme points
-            ctr = uvs.mean(axis=0)
-            _u, sv, vt = np.linalg.svd(uvs - ctr)
-            d = vt[0]
-            off = np.abs((uvs - ctr) @ np.array([-d[1], d[0]]))
-            size = max(float(np.ptp(uvs, axis=0).max()), 1e-9)
-            if float(off.max()) > 1e-4 * max(size, 1.0) + 1e-7:
-                if undo:
-                    self.undo_stack.pop()
-                self._flash(vp, "Only straight or circular edges can be used here")
-                return None
-            t = (uvs - ctr) @ d
-            a, b = ctr + d * t.min(), ctr + d * t.max()
-            if np.linalg.norm(b - a) < 1e-7:
-                out = sk.add_point(*a)                     # the edge points straight at you: a point
-                sk.add_constraint("fix", out, value=a.tolist())
-            else:
-                pa, pb = sk.add_point(*a), sk.add_point(*b)
-                out = sk.add_line(pa, pb, cons)
-                sk.add_constraint("fix", pa, value=a.tolist())
-                sk.add_constraint("fix", pb, value=b.tolist())
-                if click is not None:
-                    for pp in (pa, pb):
-                        sp = self.scr(vp, sk.P(pp))
-                        if np.hypot(sp[0] - click[0], sp[1] - click[1]) < 10:
-                            out = pp                       # clicked at the end: dimension to the corner
+
+        def fixed(at, role):
+            q = sk.add_point(*geo[at])
+            c = sk.add_constraint("fix", q, value=[float(x) for x in geo[at]])
+            if ref is not None:
+                c["src"] = {"ref": ref, "kind": geo["kind"], "role": role}
+            return q
+        kind = geo["kind"]
+        if kind == "circle":
+            out = sk.add_circle(fixed("c", "c"), geo["r"], cons)
+            rc = sk.add_constraint("radius", out, value=geo["r"])
+            if ref is not None:
+                rc["src"] = {"ref": ref, "kind": kind, "role": "r"}
+        elif kind == "arc":
+            out = sk.add_arc(fixed("c", "c"), fixed("p1", "p1"), fixed("p2", "p2"), cons)
+        elif kind == "point":
+            out = fixed("p", "p")                          # the edge points straight at you: a point
         else:
-            if undo:
-                self.undo_stack.pop()
-            return None
+            pa, pb = fixed("a", "a"), fixed("b", "b")
+            out = sk.add_line(pa, pb, cons)
+            if click is not None:
+                for pp in (pa, pb):
+                    sp = self.scr(vp, sk.P(pp))
+                    if np.hypot(sp[0] - click[0], sp[1] - click[1]) < 10:
+                        out = pp                           # clicked at the end: dimension to the corner
         if undo:
             self.changed(True)
         return out
@@ -3056,8 +3123,21 @@ class Sketcher:
         if not found:
             self._flash(vp, "That face doesn't cross the sketch plane")
             return 0
+        # what it came from, so it follows when the part changes (#123)
+        try:
+            if pk.kind == "face":
+                from ..features import make_ref
+                ref = make_ref(pid, target, "face", shape)
+            else:
+                ref = {"part": pid, "whole": True}
+        except Exception:
+            ref = None
         self.push_undo()
-        n = sum(1 for edge in found if self._add_fixed_curve(edge, True) is not None)
+        n = 0
+        for i, edge in enumerate(found):
+            link = {"of": "intersect", "ref": ref, "piece": i} if ref is not None else None
+            if self._add_fixed_curve(edge, True, link) is not None:
+                n += 1
         if not n:
             self.undo_stack.pop()
             self._flash(vp, "Nothing usable where that face crosses the sketch plane")
@@ -3065,48 +3145,33 @@ class Sketcher:
         self.changed(True)
         return n
 
-    def _add_fixed_curve(self, edge, construction):
-        """A part edge lying in the sketch plane, as fixed sketch geometry. Returns the entity id or None."""
+    def _add_fixed_curve(self, edge, construction, link=None):
+        """A part edge lying in the sketch plane, as fixed sketch geometry. Returns the entity id or None. With
+        `link` ({"of", "ref", "piece"}), each fix remembers it, so the curve follows its face (#123)."""
         sk = self.sk
-        info = K.edge_info(edge)
-        poly = np.asarray(K.discretize_edge(edge), float)
-        if len(poly) < 2:
+        geo = LINKS.section_geo(edge, self.plane)
+        if geo is None:
             return None
-        uvs = np.array([self.plane.to_local(q) for q in poly])
-        closed = np.linalg.norm(uvs[0] - uvs[-1]) < 1e-6
-        n = np.asarray(self.plane.normal, float)
 
-        def fixed(q):
+        def tag(c, role):
+            if link is not None:
+                c["src"] = dict(link, kind=geo["kind"], role=role)
+            return c
+
+        def fixed(q, role):
             p_ = sk.add_point(*q)
-            sk.add_constraint("fix", p_, value=[float(q[0]), float(q[1])])
+            tag(sk.add_constraint("fix", p_, value=[float(q[0]), float(q[1])]), role)
             return p_
-        if "r" in info and abs(abs(np.asarray(info["axis"]) @ n) - 1) < 1e-6:
-            c = np.array(self.plane.to_local(info["center"]))
-            pc = fixed(c)
-            if closed:
-                out = sk.add_circle(pc, info["r"], construction)
-                sk.add_constraint("radius", out, value=info["r"])
-                return out
-            a, b = uvs[0], uvs[-1]
-            if not _ccw_contains(c, a, b, uvs[len(uvs) // 2]):
-                a, b = b, a
-            return sk.add_arc(pc, fixed(a), fixed(b), construction)
-        ctr = uvs.mean(axis=0)
-        _u, _sv, vt = np.linalg.svd(uvs - ctr)
-        d = vt[0]
-        off = np.abs((uvs - ctr) @ np.array([-d[1], d[0]]))
-        size = max(float(np.ptp(uvs, axis=0).max()), 1e-9)
-        if float(off.max()) <= 1e-4 * max(size, 1.0) + 1e-7:
-            t = (uvs - ctr) @ d
-            a, b = ctr + d * t.min(), ctr + d * t.max()
-            if np.linalg.norm(b - a) < 1e-7:
-                return None
-            return sk.add_line(fixed(a), fixed(b), construction)
-        pts = uvs[:-1] if closed else uvs                     # anything else: a spline through points along it
-        keep = pts[np.unique(np.linspace(0, len(pts) - 1, min(len(pts), 24)).round().astype(int))]
-        if len(keep) < (3 if closed else 2):
-            return None
-        return sk.add_spline([fixed(q) for q in keep], closed, construction)
+        kind = geo["kind"]
+        if kind == "circle":
+            out = sk.add_circle(fixed(geo["c"], "c"), geo["r"], construction)
+            tag(sk.add_constraint("radius", out, value=geo["r"]), "r")
+            return out
+        if kind == "arc":
+            return sk.add_arc(fixed(geo["c"], "c"), fixed(geo["p1"], "p1"), fixed(geo["p2"], "p2"), construction)
+        if kind == "line":
+            return sk.add_line(fixed(geo["a"], "a"), fixed(geo["b"], "b"), construction)
+        return sk.add_spline([fixed(q, f"s{i}") for i, q in enumerate(geo["pts"])], geo["closed"], construction)
 
     # ------------------------------------------------------------------ insert DXF / image
     def insert_dxf(self, path, scale=None):
@@ -3666,8 +3731,23 @@ class Sketcher:
                     p.setBrush(QColor("#fff4dc" if sel else "white"))
                     p.drawRoundedRect(r, 3, 3)
                     p.setPen(QColor(theme.ERROR if bad else "#374151"))
-                    p.drawText(r, Qt.AlignCenter, CONSTRAINT_GLYPHS.get(t, "?"))
+                    look = LINKS.glyph_kind(c)               # #123: projected / intersected, not fixed
+                    p.drawText(r, Qt.AlignCenter, CONSTRAINT_GLYPHS.get(look, "?"))
                     self._glyph_rects.append((r, c["id"]))
+                    if c["id"] == self.hover and look != t:
+                        tip = tr("Projected: follows the part edge it came from") if look == "projected" else \
+                            tr("Intersected: follows the face it came from")
+                        f_tip = QFont(f2)
+                        f_tip.setBold(False)
+                        p.setFont(f_tip)
+                        tw = QFontMetricsF(f_tip).horizontalAdvance(tip) + 10
+                        tr_ = QRectF(r.right() + 4, r.top(), tw, 16)
+                        p.setPen(QPen(QColor("#9aa4b1"), 1))
+                        p.setBrush(QColor(255, 255, 255, 235))
+                        p.drawRoundedRect(tr_, 3, 3)
+                        p.setPen(QColor("#374151"))
+                        p.drawText(tr_, Qt.AlignCenter, tip)
+                        p.setFont(f2)
         # ---- live length readout while drawing
         if self.cursor_uv is not None:
             txt = None
@@ -3852,13 +3932,43 @@ class Sketcher:
             l1, l2 = sk.entities[R[0]], sk.entities[R[1]]
             m1 = (sk.P(l1["p1"]) + sk.P(l1["p2"])) / 2
             m2 = (sk.P(l2["p1"]) + sk.P(l2["p2"])) / 2
-            if pos is None:
-                pos = (m1 + m2) / 2
-            p.setPen(QPen(col, 1, Qt.DashLine))
-            p.drawLine(S(m1), S(pos))
-            p.drawLine(S(m2), S(pos))
-            p.setPen(pen)
-            label_at = S(pos)
+            X = sk.angle_vertex(R[0], R[1])
+            if X is None:                                # (parallel now: no corner to draw an arc in)
+                if pos is None:
+                    pos = (m1 + m2) / 2
+                p.setPen(QPen(col, 1, Qt.DashLine))
+                p.drawLine(S(m1), S(pos))
+                p.drawLine(S(m2), S(pos))
+                p.setPen(pen)
+                label_at = S(pos)
+            else:
+                # #138: an arc across the corner it measures, from one line to the other, as Onshape
+                s1, s2 = (c.get("sides") or [1, 1])[:2]
+                u1 = s1 * (sk.P(l1["p2"]) - sk.P(l1["p1"]))
+                u2 = s2 * (sk.P(l2["p2"]) - sk.P(l2["p1"]))
+                u1, u2 = u1 / max(np.linalg.norm(u1), 1e-12), u2 / max(np.linalg.norm(u2), 1e-12)
+                if pos is None:
+                    mid = u1 + u2
+                    mid = mid / np.linalg.norm(mid) if np.linalg.norm(mid) > 1e-9 else np.array([-u1[1], u1[0]])
+                    pos = X + mid * max(vp.cam.scale * 40, 1e-6)
+                rad = max(float(np.linalg.norm(np.asarray(pos, float) - X)), 1e-9)
+                a1, a2 = math.atan2(u1[1], u1[0]), math.atan2(u2[1], u2[0])
+                sweep = (a2 - a1 + math.pi) % (2 * math.pi) - math.pi
+                arc = [X + rad * np.array([math.cos(a1 + sweep * k / 40), math.sin(a1 + sweep * k / 40)])
+                       for k in range(41)]
+                p.setPen(QPen(QColor(col.red(), col.green(), col.blue(), 150), 1))
+                for ln, u in ((l1, u1), (l2, u2)):     # out from the line to the arc, if it ends short of it
+                    A, B = sk.P(ln["p1"]), sk.P(ln["p2"])
+                    E = X + u * rad
+                    ta, tb = float((A - X) @ u), float((B - X) @ u)
+                    if not (min(ta, tb) - 1e-9 <= rad <= max(ta, tb) + 1e-9):
+                        near = A if abs(ta - rad) < abs(tb - rad) else B
+                        p.drawLine(S(near), S(E))
+                p.setPen(pen)
+                p.drawPolyline(QPolygonF([S(q) for q in arc]))
+                arrow(S(arc[0]), S(arc[2]))
+                arrow(S(arc[-1]), S(arc[-3]))
+                label_at = S(pos)
         if label_at is None:
             return
         w = fm.horizontalAdvance(text) + 10

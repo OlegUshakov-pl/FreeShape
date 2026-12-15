@@ -1408,16 +1408,25 @@ class MainWindow(QMainWindow):
 
     def _select_other_menu(self, x, y, parent=None):
         """The menu of everything under (x, y); hovering an entry highlights it, choosing it adds it to the
-        selection. None if there is nothing (or only one thing) there."""
+        selection — or, with a feature open, does what a click on it would: into (or, if it's there, out of) the
+        box being picked for (#112). None if there is nothing (or only one thing) there."""
         vp = self.viewport
-        items = vp.pick_all(x, y)
+        dlg = self.dialog if self.mode == "dialog" and self.dialog is not None else None
+        kinds = set(vp.select_filter) if dlg is not None and vp.select_filter else None
+        items = vp.pick_all(x, y, kinds)                 # (with kinds given, the boxes' own highlights are left out)
         if not items:
             return None
         m = QMenu(parent or self)
         m.setTitle(tr("Select other…"))
         acts = {}
+        box = getattr(dlg, "active_field", None) if dlg is not None else None
         for pk in items:
-            a = m.addAction(self._pick_label(pk))
+            label = self._pick_label(pk)
+            if box is not None:
+                item = pick_to_item(vp, pk, box.want)
+                if item is not None and box.has(item):
+                    label = "✓ " + label                 # already in the box (choosing it takes it out, as a click)
+            a = m.addAction(label)
             acts[id(a)] = pk
 
         def hovered(a):
@@ -1430,7 +1439,14 @@ class MainWindow(QMainWindow):
 
         def chosen(a):
             pk = acts.get(id(a))
-            if pk is not None and pk not in vp.selection:
+            if pk is None:
+                return
+            if dlg is not None:
+                if self.dialog is dlg and vp.pick_handler is not None:
+                    vp.last_click = (float(x), float(y))
+                    vp.pick_handler(pk)
+                return
+            if pk not in vp.selection:
                 vp.set_selection(list(vp.selection) + [pk])
         m.hovered.connect(hovered)
         m.triggered.connect(chosen)
@@ -1440,6 +1456,8 @@ class MainWindow(QMainWindow):
     def select_other_at_cursor(self):
         """` (back quote), as Onshape: list everything selectable under the mouse."""
         if self.mode == "sketch" or self.is_dwg:
+            return
+        if self.mode not in ("idle", "dialog"):
             return
         xy = getattr(self.viewport, "_cursor_xy", None)
         if xy is None:
@@ -1636,6 +1654,7 @@ class MainWindow(QMainWindow):
 
     def show_preview(self, feature, index, overlays):
         st, err = self.doc.preview(feature, index)
+        self.preview_turned = feature.get("id") in st.turned      # a cut that went the other way (#143)
         # what the feature makes or changes is drawn see-through while it's open, over the parts as they were before
         # it, which are what a click lands on (#109): a fillet's own round, or a copy a pattern has just made, can't
         # be picked into that feature
@@ -1734,6 +1753,7 @@ class MainWindow(QMainWindow):
         vp.pick_handler = None
         vp.select_filter = None
         vp.overlays = []
+        vp.overlay_item_colors = {}
         vp.overlay_focus = []
         vp.xray_sketches = set()
         vp.xray_pick = set()
@@ -1936,6 +1956,12 @@ class MainWindow(QMainWindow):
             self.dialog.set_status(f"Can't use that plane: {e}")
             return
         sk = Sketch.from_dict(feat["params"]["sketch"])
+        from ..sketch_links import follow_links
+        try:
+            if follow_links(sk, ctx["base"], plane):      # projected edges where their part's edges are now (#123)
+                sk.solve()
+        except K.KernelError:
+            pass
         self.sketcher = Sketcher(plane, sk, feat["id"], self._sketch_changed, self._sketch_tool_changed)
         self.sketcher.variables = dict(ctx["base"].vars)
         self.sketcher.variable_kinds = dict(getattr(ctx["base"], "var_kinds", {}))
@@ -2199,7 +2225,9 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ display options (view cube menu)
     DISPLAY_DEFAULTS = {"render_mode": "shaded_edges", "hidden_edges": "removed", "tangent_edges": "visible",
                         "highlight_boundary": False, "high_quality": False, "perspective": False,
-                        "orient_on_sketch": True, "translucency": 0.3}
+                        "orient_on_sketch": True, "translucency": 0.3,
+                        "select_color": theme.rgb_hex(theme.DEFAULT_SELECT),
+                        "hover_color": theme.rgb_hex(theme.DEFAULT_HOVER)}
 
     def _load_display_settings(self):
         self.orient_on_sketch = True
@@ -2233,6 +2261,9 @@ class MainWindow(QMainWindow):
                     vp.animate_to(self._view_before_sketch)
         elif key == "translucency":
             vp.translucency = float(min(max(value, 0.05), 0.95))
+            vp.update()
+        elif key in ("select_color", "hover_color"):
+            theme.set_highlight(**{key[:-6]: value})
             vp.update()
         else:
             old = getattr(vp, key)
@@ -2395,6 +2426,35 @@ class MainWindow(QMainWindow):
         sh.setChecked(vp.shiny)
         sh.toggled.connect(lambda on: self.set_shiny(on))
         form.addRow("", sh)
+        # #112: the highlight colours, for more contrast (Onshape's yellow and orange are hard to tell apart)
+        from PySide6.QtWidgets import QColorDialog
+        swatches = {}
+
+        def show(key):
+            c = theme.rgb_hex(theme.SELECT if key == "select_color" else theme.HOVER)
+            swatches[key].setStyleSheet(f"QPushButton {{ background: {c}; min-width: 60px; border: 1px solid #888; }}")
+            swatches[key].setToolTip(c)
+
+        def choose(key, title):
+            cur = QColor(theme.rgb_hex(theme.SELECT if key == "select_color" else theme.HOVER))
+            c = QColorDialog.getColor(cur, dlg, title)
+            if c.isValid():
+                self.set_display(key, c.name())
+                show(key)
+        for key, label in (("select_color", N_("Selected colour")), ("hover_color", N_("Under the mouse colour"))):
+            b = QPushButton()
+            b.clicked.connect(lambda _=False, k=key, t=tr(label): choose(k, t))
+            swatches[key] = b
+            show(key)
+            form.addRow(tr(label), b)
+
+        def reset():
+            for k in swatches:
+                self.set_display(k, self.DISPLAY_DEFAULTS[k])
+                show(k)
+        rb = QPushButton(tr("Default highlight colours"))
+        rb.clicked.connect(reset)
+        form.addRow("", rb)
         close = QPushButton(tr("Close"))
         close.clicked.connect(dlg.accept)
         form.addRow("", close)
@@ -3759,6 +3819,13 @@ class MainWindow(QMainWindow):
             m.addAction(tr("Cancel sketch"), self.cancel_sketch)
             m.exec(gpos)
             return
+        if self.mode == "dialog" and self.dialog is not None:
+            # with a feature open: Select other… for the box being picked for (#112: overlapping parts)
+            lp = self.viewport.mapFromGlobal(gpos)
+            other = self._select_other_menu(lp.x(), lp.y(), m)
+            if other is not None:
+                other.exec(gpos)
+            return
         if self.mode != "idle":
             return
         if pk is not None:
@@ -5057,6 +5124,11 @@ class MainWindow(QMainWindow):
         """Ctrl+C: the features selected in the feature list go on the clipboard (the system one too, so another
         FreeShape window can paste them)."""
         from .. import feature_clipboard as FC
+        if self.mode == "sketch" and self.sketcher is not None:
+            n = self.sketcher.copy_selection()          # in a sketch: its selected curves (#145)
+            self.status.showMessage(tr("Copied {n} sketch item(s) — Ctrl+V pastes them, following the mouse").format(n=n)
+                                    if n else tr("Select sketch curves or points to copy them"), 4000)
+            return
         if self.is_asm or self.is_dwg or self.mode != "idle" or self.doc is None:
             return
         fids = list(fids) if fids else self.left.features.selected_feature_ids()
@@ -5078,6 +5150,11 @@ class MainWindow(QMainWindow):
     def paste_features(self, index=None):
         """Ctrl+V: copies of the copied features, at the rollback bar (or `index`), one step to undo."""
         from .. import feature_clipboard as FC
+        if self.mode == "sketch" and self.sketcher is not None:
+            if self.sketcher.paste(self.viewport):      # in a sketch: the copied curves, following the mouse (#145)
+                self.status.showMessage(tr("Click to place the copy — Esc takes it away"), 4000)
+                self.viewport.update()
+            return
         if self.is_asm or self.is_dwg or self.mode != "idle" or self.doc is None:
             return
         payload = self._clipboard_features()

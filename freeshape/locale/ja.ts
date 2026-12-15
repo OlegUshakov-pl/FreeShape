@@ -3552,6 +3552,18 @@
         <translation>光沢のある表面</translation>
     </message>
     <message>
+        <source>Selected colour</source>
+        <translation>選択の色</translation>
+    </message>
+    <message>
+        <source>Under the mouse colour</source>
+        <translation>マウス下の色</translation>
+    </message>
+    <message>
+        <source>Default highlight colours</source>
+        <translation>既定のハイライト色</translation>
+    </message>
+    <message>
         <source>FreeShape will be in {language} the next time you start it.</source>
         <translation>次回起動時から FreeShape の表示言語は{language}になります。</translation>
     </message>
@@ -3856,6 +3868,18 @@
         <translation>角度 (隣り合う面の間)</translation>
     </message>
     <message>
+        <source>Copied {n} sketch item(s) — Ctrl+V pastes them, following the mouse</source>
+        <translation>スケッチ要素を {n} 個コピーしました — Ctrl+V で貼り付けるとマウスに追従します</translation>
+    </message>
+    <message>
+        <source>Select sketch curves or points to copy them</source>
+        <translation>コピーするスケッチの曲線または点を選択してください</translation>
+    </message>
+    <message>
+        <source>Click to place the copy — Esc takes it away</source>
+        <translation>クリックしてコピーを配置 — Esc で取り消し</translation>
+    </message>
+    <message>
         <source>Click to show all the measurements of the selection</source>
         <translation>クリックすると選択したもののすべての測定値を表示します</translation>
     </message>
@@ -3970,6 +3994,22 @@
     <message>
         <source>Clear selections</source>
         <translation>選択をクリア</translation>
+    </message>
+    <message>
+        <source>Locked: clicks in the view only add to this box. Click to unlock</source>
+        <translation>ロック中：ビューでのクリックはこのボックスに追加するだけです。クリックでロック解除</translation>
+    </message>
+    <message>
+        <source>Lock: clicks in the view only add to this box, never take a pick out</source>
+        <translation>ロック：ビューでのクリックはこのボックスに追加するだけで、選択を外しません</translation>
+    </message>
+    <message>
+        <source>Colour each pick</source>
+        <translation>選択ごとに色分け</translation>
+    </message>
+    <message>
+        <source>Lock: only add picks</source>
+        <translation>ロック：追加のみ</translation>
     </message>
     <message>
         <source>{label} — its reference could not be found. Click × to remove it</source>
@@ -4793,6 +4833,14 @@
         <source>Normal</source>
         <comment>zoom speed</comment>
         <translation>標準</translation>
+    </message>
+    <message>
+        <source>Projected: follows the part edge it came from</source>
+        <translation>投影：元のパーツのエッジに追従します</translation>
+    </message>
+    <message>
+        <source>Intersected: follows the face it came from</source>
+        <translation>交差：元の面に追従します</translation>
     </message>
 </context>
 </TS>

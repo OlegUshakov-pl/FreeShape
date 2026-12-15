@@ -168,6 +168,22 @@
         <translation>Auswahl leeren</translation>
     </message>
     <message>
+        <source>Locked: clicks in the view only add to this box. Click to unlock</source>
+        <translation>Gesperrt: Klicks in der Ansicht fügen diesem Feld nur hinzu. Klicken zum Entsperren</translation>
+    </message>
+    <message>
+        <source>Lock: clicks in the view only add to this box, never take a pick out</source>
+        <translation>Sperren: Klicks in der Ansicht fügen diesem Feld nur hinzu und entfernen nie eine Auswahl</translation>
+    </message>
+    <message>
+        <source>Colour each pick</source>
+        <translation>Jede Auswahl einfärben</translation>
+    </message>
+    <message>
+        <source>Lock: only add picks</source>
+        <translation>Sperren: nur hinzufügen</translation>
+    </message>
+    <message>
         <source>{label} — its reference could not be found. Click × to remove it</source>
         <translation>{label} — Referenz nicht gefunden. Zum Entfernen auf × klicken</translation>
     </message>
@@ -938,6 +954,18 @@
         <translation>Glänzende Oberflächen</translation>
     </message>
     <message>
+        <source>Selected colour</source>
+        <translation>Farbe der Auswahl</translation>
+    </message>
+    <message>
+        <source>Under the mouse colour</source>
+        <translation>Farbe unter der Maus</translation>
+    </message>
+    <message>
+        <source>Default highlight colours</source>
+        <translation>Standard-Hervorhebungsfarben</translation>
+    </message>
+    <message>
         <source>FreeShape will be in {language} the next time you start it.</source>
         <translation>FreeShape startet beim nächsten Mal auf {language}.</translation>
     </message>
@@ -1240,6 +1268,18 @@
     <message>
         <source>Angle (between neighbouring facets)</source>
         <translation>Winkel (zwischen benachbarten Facetten)</translation>
+    </message>
+    <message>
+        <source>Copied {n} sketch item(s) — Ctrl+V pastes them, following the mouse</source>
+        <translation>{n} Skizzenelement(e) kopiert — Strg+V fügt sie ein, sie folgen der Maus</translation>
+    </message>
+    <message>
+        <source>Select sketch curves or points to copy them</source>
+        <translation>Wählen Sie Skizzenkurven oder -punkte aus, um sie zu kopieren</translation>
+    </message>
+    <message>
+        <source>Click to place the copy — Esc takes it away</source>
+        <translation>Klicken, um die Kopie abzulegen — Esc entfernt sie</translation>
     </message>
     <message>
         <source>Click to show all the measurements of the selection</source>
@@ -4793,6 +4833,14 @@
     <message>
         <source>Frames</source>
         <translation>Rahmen</translation>
+    </message>
+    <message>
+        <source>Projected: follows the part edge it came from</source>
+        <translation>Projiziert: folgt der Bauteilkante, von der es stammt</translation>
+    </message>
+    <message>
+        <source>Intersected: follows the face it came from</source>
+        <translation>Geschnitten: folgt der Fläche, von der es stammt</translation>
     </message>
 </context>
 </TS>

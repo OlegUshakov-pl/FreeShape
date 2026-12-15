@@ -16,6 +16,54 @@
   drawn; before, the guide showed but nothing was added. Nothing is added where the sketch's constraints already keep
   it level, or don't allow it, and Shift drags without guides. The dot also stays on a point its constraints hold,
   rather than following the mouse and jumping back when let go. Thanks to otaolafranc for reporting it.
+- **Angle dimensions measure the corner they're placed in** (#138) — between two lines there are two angles (say
+  37° and 143°), and FreeShape always took the one between the lines' drawn directions, so typing the angle you
+  meant was refused. Now it measures the corner where you put the dimension, as Onshape, and draws it as an arc
+  there. Drag its label into another corner to dimension that angle instead. Angles in saved files keep their
+  meaning. Thanks to Tanops for reporting it.
+- **Ctrl+C / Ctrl+V in a sketch** (#145) — select sketch curves or points, Ctrl+C, then Ctrl+V: a copy appears
+  under the mouse and follows it until a click puts it down, as in Onshape. Esc takes it away. The copy keeps the
+  constraints and dimensions between its own pieces, but not those tying it to the rest of the sketch. It can be
+  pasted into another sketch too. Outside a sketch, Ctrl+C / Ctrl+V still copy features. Thanks to Tanops for
+  reporting it and otaolafranc for asking.
+- **Select other… while a feature is open** (#112) — right-click in the view (or press `) with a feature's dialog
+  open to list everything under the mouse that its active box can take, such as the same edge on each of two
+  touching parts. Choosing one puts it in the box, and the ones already in the box are ticked. Before, the menu only
+  worked with nothing open. Thanks to otaolafranc for asking.
+- **Extrude Remove's arrow points where it cuts** (#143) — Remove from a sketch on a part's face cut down into
+  the part, as it should, but the arrow kept pointing out and the preview showed nothing cut. Now, when a cut would
+  miss everything the way it's set, the dialog turns "Opposite direction" on, so the arrow, the preview and what's
+  saved all go into the part. Thanks to Tanops for reporting it.
+- **Picking with touching parts, and choosing highlight colours** (#112):
+  - Clicking an edge where two parts touch picks that part's edge, rather than taking out the other part's edge from
+    the box.
+  - A lock (🔓) beside a selection box's ✕: locked, clicks in the view only add. A click on a picked edge's
+    highlight then picks the next part's edge under it. The row's ✕, Delete and Clear still take picks out.
+  - Right-click a selection box for **Colour each pick**: every pick gets its own colour, in its row and in the
+    view.
+  - A pick whose reference has been lost shows in bold red in its box.
+  - Graphics preferences (the view cube's menu) has **Selected colour** and **Under the mouse colour**, with a
+    button to put the defaults back.
+
+  Thanks to otaolafranc for asking.
+- **Intersect follows its face, and both show what they are** (#123) — what Intersect brings into a sketch (where a
+  face or part crosses the sketch plane) now follows the part when it changes, as Use already did. When a face
+  crosses in more or fewer curves after a change, each piece goes to the nearest new curve of its kind. Projected
+  and intersected geometry no longer shows the anchor ⚓ of fixed geometry: projected shows ⇩, intersected ∩, and
+  hovering the icon says what it follows. Thanks to otaolafranc for the nudge.
+- **Projected edges follow their part** (#123) — an edge brought into a sketch with Use now stays linked to the edge
+  it came from: change the part (make the square 15 x 15, move it, resize a hole) and the projected line, circle or
+  arc moves with it, along with anything attached to it, as in Onshape. Before, it stayed where it was first put.
+  Sketches made before this keep their projections where they are; use the edges again to link them. Thanks to
+  otaolafranc for reporting it.
+- **Shell next to a fillet makes an open tray** (#142, #149) — removing a face that meets a rounded edge used to say
+  "Shell 1 created" and leave the part solid. Now the tray is made, with the round kept. Where it still can't be
+  shelled (e.g. two removed faces next to a round), it says so instead of pretending it worked. Thanks to Tanops for
+  the report and the fix.
+- **Dimension labels come along with their shapes** (#152) — move a circle, line or point in a sketch, or change its
+  size, and the dimension's number moves with it, rather than staying where it was put and trailing a long line
+  behind. A radius or diameter keeps its side of the circle and its gap from the edge. Thanks to otaolafranc for
+  reporting it.
 - **Resizing a sketch no longer loses half a slot** (#150) — areas bounded by the same curves, such as the two halves of
   a slot's round end, could be mixed up when a dimension or variable changed, so one half was cut twice and the other
   not at all. They are now matched up together. Files made before this are put right when opened.
