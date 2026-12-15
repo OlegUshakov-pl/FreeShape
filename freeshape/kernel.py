@@ -1202,7 +1202,12 @@ def _boolean(cls, a, b, check=False, single=False, volume_check=False):
         res = _run_boolean(cls, a, b, 1e-6, False)
         if res is None:
             raise KernelError("Boolean operation failed")
-        return clean(res)
+        res = clean(res)
+        if solids(res) and not is_valid(res):
+            # e.g. a part and its mirror image joined at the mirror plane (#150 case 7): an invalid face at the seam
+            # that OpenCascade's healer fixes; left as it was, later features fail on it or give nonsense
+            res = _repair(res) or res
+        return res
     want_solid = bool(solids(a)) and cls is not BRepAlgoAPI_Common
     for fuzzy, preset in ((0.0, True), (1e-7, True), (1e-5, True), (1e-6, False)):
         r = _run_boolean(cls, a, b, fuzzy, preset)
@@ -2046,6 +2051,45 @@ def _shell_at_fillet(shape, opening, t):
     return None
 
 
+def _shell_sharp_inside(shape, opening, t):
+    """An inward shell through one opening where the part has rounds no bigger than the wall (#150 case 11: R2
+    corners, a 2.15 wall): their inside can't be offset (it would need a negative radius), so OpenCascade gives up.
+    As Onshape: the inside gets sharp corners there. The cavity is the part with those rounds taken off, offset
+    inwards, and run out through the opening; it's cut from the part, and checked. None if that doesn't apply."""
+    info = face_info(opening)
+    if "n" not in info or len(solids(shape)) != 1:
+        return None
+    n, c = np.array(info["n"], float), np.array(info["c"], float)
+    small = [f for f in faces(shape) if "r" in face_info(f) and not f.IsSame(opening)
+             and face_info(f)["r"] <= t + 1e-9 and face_info(f).get("type") in (1, 2, 3, 4)]
+    if not small:
+        return None
+    try:
+        body = delete_faces(shape, small)
+    except KernelError:
+        return None
+    if body is None or len(solids(body)) != 1:
+        return None
+    try:
+        inner = offset_solid(body, -t)
+    except KernelError:
+        return None
+    if inner is None or len(solids(inner)) != 1:
+        return None
+    caps = [f for f in faces(inner) if "n" in face_info(f) and n @ face_info(f)["n"] > 1 - 1e-9
+            and abs(n @ (c - face_info(f)["c"]) - t) < 1e-6]
+    if len(caps) != 1:
+        return None
+    try:
+        cavity = move_face(inner, caps[0], t + 1e-3 * max(1.0, t))    # (out through the opening)
+        tray = cut(shape, cavity, check=True)
+    except KernelError:
+        return None
+    if len(solids(tray)) != 1 or not is_valid(tray) or not volume(tray) < volume(shape):
+        return None
+    return tray
+
+
 def shell(shape, remove_faces, thickness: float, outward=False):
     if thickness <= 0:
         raise KernelError("Thickness must be positive")
@@ -2070,6 +2114,8 @@ def shell(shape, remove_faces, thickness: float, outward=False):
             out = None
     if out is not None and math.isclose(volume(out), volume(shape)):
         out = None                       # (never right: a shell always takes material away, or adds it outward)
+    if out is None and not unchanged and not outward and len(remove_faces) == 1:
+        out = _shell_sharp_inside(shape, remove_faces[0], thickness)     # rounds no bigger than the wall (#150)
     if out is None:
         if unchanged:
             raise KernelError("Shell left the part unchanged — try a smaller thickness, or shelling before "
@@ -2490,6 +2536,18 @@ def edge_classes(shape, ang_tol: float = 1e-3) -> list:
             out.append("tangent" if smooth else "sharp")
         else:
             out.append("sharp")
+    return out
+
+
+def smooth_edges(shape, edge_list) -> list:
+    """Which of these edges of `shape` are smooth joins — where a round meets a flat face, so there is no corner to
+    round or chamfer (#150 case 9). [bool], in the same order."""
+    every = edges(shape)
+    classes = edge_classes(shape)
+    out = []
+    for e in edge_list:
+        i = next((k for k, x in enumerate(every) if x.IsSame(e)), None)
+        out.append(i is not None and i < len(classes) and classes[i] == "tangent")
     return out
 
 
@@ -3236,6 +3294,12 @@ def draft(shape, face_list, pull_dir, angle_deg, neutral: Plane):
     from OCP.BRepOffsetAPI import BRepOffsetAPI_DraftAngle
     if not face_list:
         raise KernelError("Select faces to draft")
+    # (OpenCascade's draft can change the shape it works on — its edges' tolerances — so it works on a copy: a draft
+    # that fails mustn't damage the part as it was, which is what's kept)
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
+    cp = BRepBuilderAPI_Copy(shape, True, False)
+    shape = cp.Shape()
+    face_list = [_as_face(cp.Modified(f).First()) if cp.Modified(f).Size() else f for f in face_list]
     mk = BRepOffsetAPI_DraftAngle(shape)
     pln = gp_Pln(_pnt(neutral.origin), _dir(neutral.normal))
     for f in face_list:
@@ -3248,7 +3312,31 @@ def draft(shape, face_list, pull_dir, angle_deg, neutral: Plane):
         raise KernelError("Draft failed — try a smaller angle") from exc
     if not mk.IsDone():
         raise KernelError("Draft failed — try a smaller angle")
-    return mk.Shape()
+    out = mk.Shape()
+    # OpenCascade's draft can hand back a broken solid without saying so, typically where a drafted face meets a
+    # fillet or chamfer (#150 cases 4–6): repair it if that works, and never let more (or less) material go than a
+    # draft of that angle can move — at most each face's area times its height above the neutral plane times tan
+    broken = ("The draft made a broken solid here — this usually happens where a drafted face meets a fillet or "
+              "chamfer. Try the draft before the fillet / chamfer, or a smaller angle")
+    if not is_valid(out):
+        out = _repair(out)
+        if out is None:
+            raise KernelError(broken)
+    if len(solids(out)) != len(solids(shape)):
+        raise KernelError(broken)
+    pull = _unit_np(np.asarray(pull_dir, float))
+    o = np.asarray(neutral.origin, float)
+    bound = 0.0
+    for f in face_list:
+        pts = np.asarray(vertex_points(f), float).reshape(-1, 3)
+        if not len(pts):                             # (a face with no corners: a full cylinder's side)
+            pts = np.concatenate([np.asarray(discretize_edge(e), float) for e in edges(f)])
+        h = float(np.max(np.abs((pts - o) @ pull)))
+        bound += face_info(f)["area"] * h * math.tan(math.radians(abs(angle_deg)))
+    v0, v1 = volume(shape), volume(out)
+    if abs(v1 - v0) > 1.25 * bound + 1e-6 * max(v0, 1.0):
+        raise KernelError(broken)
+    return out
 
 
 def section_cut(shape, p0, n):

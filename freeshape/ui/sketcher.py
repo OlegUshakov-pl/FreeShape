@@ -16,7 +16,7 @@ from ..sketch import Sketch, ORIGIN, DIMENSIONS, CONSTRAINT_LABELS
 from . import theme
 from . import boxsel
 from . import smart_snap as SS
-from .icons import CONSTRAINT_GLYPHS
+from .icons import CONSTRAINT_GLYPHS, constraint_badge
 from .numparse import parse_number, fmt, has_vars
 from .. import sketch_ops as OPS
 from .. import sketch_links as LINKS
@@ -286,6 +286,7 @@ class Sketcher:
 
     # ---- #145: Ctrl+C / Ctrl+V of sketch geometry, as Onshape: the copy follows the mouse until a click puts it down
     CLIP = None                     # what was copied (sketch_ops.copy_for_clipboard), kept for any sketch
+    LAST_SIZES: dict = {}           # #164: the last sketch fillet radius / chamfer distance typed, for the next one
 
     def copy_selection(self) -> int:
         """Ctrl+C: the selected curves and points go on the sketch clipboard. Returns how many."""
@@ -1566,9 +1567,39 @@ class Sketcher:
         if not self.selection:
             return
         self.push_undo()
-        self.sk.delete(self.selection)
+        self.sk.delete(self._with_whole_links(self.selection))
         self.selection = []
         self.changed(True)
+
+    def _link_key(self, c):
+        """A projected / intersected curve's fixes share one badge (#161): what they have in common."""
+        import json
+        src = c.get("src") if isinstance(c, dict) else None
+        if c.get("type") != "fix" or not isinstance(src, dict):
+            return None
+        return (src.get("of", "use"), json.dumps(src.get("ref"), sort_keys=True), src.get("piece"),
+                self._link_entity(c))
+
+    def _link_entity(self, c):
+        """The curve a projected / intersected fix's point belongs to (or the point entity itself)."""
+        pid = (c.get("refs") or [None])[0]
+        if pid in self.sk.entities:
+            return pid
+        best = None
+        for k, e in self.sk.entities.items():
+            if pid in self.sk.entity_points(k):
+                if e["type"] != "point":
+                    return k
+                best = best or k
+        return best
+
+    def _with_whole_links(self, ids):
+        """A projected / intersected curve's badge picked: all its fixes go, not just one end's (#161)."""
+        keys = {self._link_key(c) for c in self.sk.constraints if c["id"] in ids} - {None}
+        if not keys:
+            return list(ids)
+        return list(ids) + [c["id"] for c in self.sk.constraints
+                            if c["id"] not in ids and self._link_key(c) in keys]
 
     def toggle_construction(self):
         ents = [i for i in self.selection if i in self.sk.entities]
@@ -2324,7 +2355,7 @@ class Sketcher:
         self.selection = []
         if not getattr(self, "_flashing", False):
             vp.status_text = self.hint()
-        if c:
+        if c and not c.get("driven"):
             self.edit_dimension(vp, c)
         return True
 
@@ -2347,18 +2378,55 @@ class Sketcher:
                 if corner is not None:
                     c["sides"] = list(corner[0])
         if not self._solve_without_new_failures(bad0, keep={c["id"]}) or sk.status.get("dof", 0) >= dof_before:
-            # it would fight the other dimensions (or just repeat them): leave the sketch as it was and say so
+            # the sketch already sets this (it would only repeat or fight what's there): as Onshape, it goes in as a
+            # driven (reference) dimension — it shows the size and follows it, but holds nothing (#139)
             self._restore_geometry(saved)
-            sk.constraints.remove(c)
+            c["driven"] = True
+            c.pop("expr", None)
+            sk.solve(ignore=bad0)
+            if vp is not None:
+                self._flash(vp, tr("Added as a driven (reference) dimension: the sketch already sets this size. "
+                                   "Right-click it to make it driving"))
+            self._notify_change(True)
+            return c
+        self._notify_change(True)
+        return c
+
+    def set_driven(self, cid, on, vp=None) -> bool:
+        """Right-click on a dimension (#131): make it driven (reference: shows the size, holds nothing) or driving
+        again. Making it driving is refused, with a message, when the sketch already sets that size. True if it
+        changed."""
+        sk = self.sk
+        c = next((k for k in sk.constraints if k.get("id") == cid), None)
+        if c is None or c.get("type") not in DIMENSIONS or bool(c.get("driven")) == bool(on):
+            return False
+        bad0 = self._failing_now()
+        sk.solve(ignore=bad0)
+        dof_before = sk.status.get("dof", 0)
+        self.push_undo()
+        if on:
+            c["driven"] = True
+            c.pop("expr", None)
+            sk.solve(ignore=bad0)
+            self._notify_change(True)
+            return True
+        saved = sk.to_dict()
+        c.pop("driven", None)
+        v = sk.measure(c)
+        if v is not None:
+            c["value"] = float(v)
+        if not self._solve_without_new_failures(bad0, keep={c["id"]}) or sk.status.get("dof", 0) >= dof_before:
+            self._restore_geometry(saved)
+            c["driven"] = True
             sk.solve(ignore=bad0)
             self.undo_stack.pop()
             if vp is not None:
-                self._flash(vp, "Can't add that dimension — this is already set by other dimensions or "
-                                "constraints (it would over-define the sketch)")
+                self._flash(vp, tr("Can't make it driving: the sketch already sets this size. Make another "
+                                   "dimension driven first"))
             self._notify_change(True)
-            return None
+            return False
         self._notify_change(True)
-        return c
+        return True
 
     def _restore_geometry(self, saved):
         base = Sketch.from_dict(saved)
@@ -2460,8 +2528,12 @@ class Sketcher:
             lines = [k for k in OPS._users(sk, pid) if sk.entities[k]["type"] == "line"]
             short = min((np.linalg.norm(sk.P(sk.entities[k]["p1"]) - sk.P(sk.entities[k]["p2"])) for k in lines),
                         default=10.0)
-            r0 = min(self._nice(vp, 30), short * 0.3)
-            self._prompt(vp, sk.P(pid), "Fillet radius", r0, lambda r: OPS.fillet_corner(self.sk, pid, r),
+            r0 = Sketcher.LAST_SIZES.get("sk_fillet") or min(self._nice(vp, 30), short * 0.3)
+
+            def fillet(r):
+                Sketcher.LAST_SIZES["sk_fillet"] = float(r)       # the next one starts with it (#164)
+                return OPS.fillet_corner(self.sk, pid, r)
+            self._prompt(vp, sk.P(pid), "Fillet radius", r0, fillet,
                          expr_target=lambda: self._last_radius_constraint())
             return True
         if t == "sk_chamfer":
@@ -2472,13 +2544,16 @@ class Sketcher:
             lines = [k for k in OPS._users(sk, pid) if sk.entities[k]["type"] == "line"]
             short = min((np.linalg.norm(sk.P(sk.entities[k]["p1"]) - sk.P(sk.entities[k]["p2"])) for k in lines),
                         default=10.0)
-            d0 = min(self._nice(vp, 30), short * 0.3)
+            d0 = Sketcher.LAST_SIZES.get("sk_chamfer") or min(self._nice(vp, 30), short * 0.3)
+
+            def chamfer(d):
+                Sketcher.LAST_SIZES["sk_chamfer"] = float(d)      # (#164)
+                return OPS.chamfer_corner(self.sk, pid, d)
 
             def last_distance():
                 ds = [c for c in self.sk.constraints if c["type"] == "distance"]
                 return ds[-1] if ds else None
-            self._prompt(vp, sk.P(pid), "Chamfer distance", d0, lambda d: OPS.chamfer_corner(self.sk, pid, d),
-                         expr_target=last_distance)
+            self._prompt(vp, sk.P(pid), "Chamfer distance", d0, chamfer, expr_target=last_distance)
             return True
         if t == "offset":
             h = self.hit(vp, x, y, kinds=("entity",))
@@ -2977,6 +3052,10 @@ class Sketcher:
                 self._dim_rects[rid] = r
 
     def edit_dimension(self, vp, c):
+        if c.get("driven"):
+            self._flash(vp, tr("A driven (reference) dimension only shows the size. Right-click it to make it "
+                               "driving"))
+            return
         self._close_editor()
         ed = _ValueBox(vp)
         ed.setFixedWidth(110)
@@ -3363,11 +3442,27 @@ class Sketcher:
         return True
 
     # ================================================================== drawing
+    def _hover_refs(self) -> set:
+        """What the constraint under the mouse (its badge) applies to, lit up as it is in Onshape (#162): its curves
+        and points — for a projected / intersected badge, the whole curve."""
+        h = self.hover
+        if not isinstance(h, str) or h in self.sk.entities or h in self.sk.points:
+            return set()
+        c = next((k for k in self.sk.constraints if k.get("id") == h), None)
+        if c is None or c.get("type") in DIMENSIONS:
+            return set()
+        refs = set(c.get("refs", []))
+        if self._link_key(c) is not None:
+            ent = self._link_entity(c)
+            if ent is not None:
+                refs.add(ent)
+        return refs
+
     def _color(self, i):
         st = self.sk.status
         if i in self.selection:
             return theme.SELECT
-        if i == self.hover:
+        if i == self.hover or i in self._hover_refs():
             return theme.HOVER
         bad_refs = set()
         for c in self.sk.constraints:
@@ -3714,11 +3809,20 @@ class Sketcher:
             f2.setBold(True)
             p.setFont(f2)
             slots = {}
+            linked = set()
             for c in sk.constraints:
                 t = c["type"]
                 if t in DIMENSIONS or t in ("coincident", "point_on", "normal_at", "pattern", "cpattern"):
                     continue
-                for ref in c["refs"][:2]:
+                at = c["refs"][:2]
+                key = self._link_key(c)
+                if key is not None:                      # #161: one badge per projected / intersected curve
+                    if key in linked:
+                        continue
+                    linked.add(key)
+                    ent = self._link_entity(c)
+                    at = [ent] if ent is not None else at
+                for ref in at:
                     anchor = self._anchor_screen(vp, ref)
                     if anchor is None:
                         continue
@@ -3730,9 +3834,14 @@ class Sketcher:
                     p.setPen(QPen(QColor(theme.ERROR if bad else ("#d98a1e" if sel else "#9aa4b1")), 1))
                     p.setBrush(QColor("#fff4dc" if sel else "white"))
                     p.drawRoundedRect(r, 3, 3)
-                    p.setPen(QColor(theme.ERROR if bad else "#374151"))
                     look = LINKS.glyph_kind(c)               # #123: projected / intersected, not fixed
-                    p.drawText(r, Qt.AlignCenter, CONSTRAINT_GLYPHS.get(look, "?"))
+                    # the constraint's icon (#160: yours from the icons folder, else the same drawing as its tool)
+                    pm = constraint_badge(look, 14)
+                    if pm is not None and not bad:
+                        p.drawPixmap(QRectF(r.x() + 1, r.y() + 1, 14, 14).toRect(), pm)
+                    else:
+                        p.setPen(QColor(theme.ERROR if bad else "#374151"))
+                        p.drawText(r, Qt.AlignCenter, CONSTRAINT_GLYPHS.get(look, "?"))
                     self._glyph_rects.append((r, c["id"]))
                     if c["id"] == self.hover and look != t:
                         tip = tr("Projected: follows the part edge it came from") if look == "projected" else \
@@ -3818,8 +3927,8 @@ class Sketcher:
         R = c["refs"]
         sel = c["id"] in self.selection or c["id"] == self.hover
         bad = c["id"] in sk.status.get("bad", ())
-        col = QColor(theme.ERROR if bad else ("#d98a1e" if sel else "#1f2937"))
-        pen = QPen(col, 1)
+        col = QColor(theme.ERROR if bad else ("#d98a1e" if sel else ("#8a94a3" if c.get("driven") else "#1f2937")))
+        pen = QPen(col, 1)                       # (a driven dimension in grey: it only shows the size, #131)
         p.setPen(pen)
         S = lambda uv: QPointF(*self.scr(vp, uv))
         val = c["value"]

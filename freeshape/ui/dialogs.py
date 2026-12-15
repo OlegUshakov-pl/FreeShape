@@ -515,6 +515,52 @@ PICK_COLORS = ["#2ca02c", "#c2185b", "#7b3fe4", "#00a6a6", "#8c564b", "#e377c2",
                "#ff7f0e", "#5d4037", "#00897b", "#9c27b0"]
 
 
+def settings_only(params) -> dict:
+    """A feature's settings without its picks (#163, #164): the numbers, words and switches — sizes, types, options —
+    leaving out references to edges, faces, sketches and parts (dicts, and lists of them), and the way it points
+    (a flip only makes sense for what it was set against)."""
+    def plain(v):
+        if isinstance(v, (bool, int, float, str)) or v is None:
+            return True
+        return isinstance(v, (list, tuple)) and all(isinstance(x, (bool, int, float, str)) for x in v)
+    skip = {"flip", "flip2", "scope", "op"}
+    return {k: copy.deepcopy(v) for k, v in params.items() if k not in skip and plain(v)}
+
+
+def lock_icon(locked: bool):
+    """A selection box's lock (#112): shut and black when locked, open and grey when not, so its state shows at a
+    glance."""
+    from PySide6.QtCore import QRectF, QPointF
+    from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPen, QPixmap
+    icon_ = QIcon()
+    for scale in (1, 2):
+        pm = QPixmap(16 * scale, 16 * scale)
+        pm.setDevicePixelRatio(scale)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        ink = QColor(theme.TEXT) if locked else QColor("#9aa3ae")
+        p.setPen(QPen(ink, 1.6))
+        p.setBrush(Qt.NoBrush)
+        shackle = QPainterPath()
+        if locked:
+            shackle.moveTo(QPointF(5, 8))
+            shackle.lineTo(QPointF(5, 5.5))
+            shackle.arcTo(QRectF(5, 2, 6, 7), 180, -180)
+            shackle.lineTo(QPointF(11, 8))
+        else:                                        # swung open: its right leg up out of the body
+            shackle.moveTo(QPointF(5, 8))
+            shackle.lineTo(QPointF(5, 4.5))
+            shackle.arcTo(QRectF(5, 1, 6, 7), 180, -180)
+            shackle.lineTo(QPointF(11, 5.5))
+        p.drawPath(shackle)
+        p.setBrush(ink if locked else Qt.NoBrush)
+        p.drawRoundedRect(QRectF(3, 8, 10, 7), 1.5, 1.5)
+        p.end()
+        icon_.addPixmap(pm)
+    return icon_
+
+
 def pick_color(i):
     """The colour of pick i in a box with "Colour each pick" on, as (r, g, b) in 0..1."""
     c = QColor(PICK_COLORS[i % len(PICK_COLORS)])
@@ -591,10 +637,12 @@ class SelectionField(QFrame):
 
     def _show_lock(self):
         b = self.lock_btn
-        b.setText("🔒" if self.locked else "🔓")
+        b.setText("")
+        b.setIcon(lock_icon(self.locked))            # a plain padlock: black and shut, or grey and open
+        b.setIconSize(QSize(16, 16))
         b.setToolTip(tr("Locked: clicks in the view only add to this box. Click to unlock") if self.locked else
                      tr("Lock: clicks in the view only add to this box, never take a pick out"))
-        b.setStyleSheet("QToolButton { color: #d93025; }" if self.locked else "")
+        b.setStyleSheet("")
 
     @property
     def auto_color(self):
@@ -2593,8 +2641,9 @@ class FeatureDialog(_ResizableFrame):
             if e.modifiers() & Qt.ShiftModifier and self.is_new:
                 # Shift+Enter, as Onshape: keep this one and start another of the same kind straight away
                 main, ftype = self.main, self.ftype
+                keep = settings_only(self.feature["params"])     # (#163: its settings, not its picks)
                 self.accept()
-                QTimer.singleShot(0, lambda: main.start_feature(ftype))
+                QTimer.singleShot(0, lambda: main.start_feature(ftype, settings=keep))
             else:
                 self.accept()
         elif e.key() == Qt.Key_Escape:
@@ -3812,6 +3861,11 @@ class FeatureDialog(_ResizableFrame):
         elif err:
             self.err.setText("⚠ " + err)
             self.err.setStyleSheet("")
+            self.err.show()
+        elif getattr(self.main, "preview_warning", None):
+            # it works, but left something out: lost picks (#111) — they're the bold red rows in the box
+            self.err.setText("⚠ " + self.main.preview_warning)
+            self.err.setStyleSheet("color: #b45309;")
             self.err.show()
         elif self.ftype == "measure_value":
             from .. import measure_value as MV

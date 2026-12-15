@@ -16,6 +16,55 @@
   drawn; before, the guide showed but nothing was added. Nothing is added where the sketch's constraints already keep
   it level, or don't allow it, and Shift drags without guides. The dot also stays on a point its constraints hold,
   rather than following the mouse and jumping back when let go. Thanks to otaolafranc for reporting it.
+- **Clearer constraint badges in sketches** (#160, #161, #162):
+  - Hovering a constraint's badge lights up the curves and points it applies to, as in Onshape.
+  - A projected or intersected curve has one badge, on the curve, rather than one on each fixed end. Deleting
+    that badge removes the whole link.
+  - Badges are drawn with the constraint's icon, the same as its tool in the toolbar, instead of a letter. Your
+    own icons from the icons folder are used there too.
+
+  Thanks to otaolafranc for asking.
+- **A fillet on smooth edges says so, and shells thicker than the corner rounds work** (#150, cases 9 and 11):
+  - Smooth joins (where an earlier round meets a flat face) have no corner to round. A Fillet or Chamfer picking
+    them did nothing and said it worked. Now they're left out with a warning, or, if only those were picked, it's
+    an error saying to edit the earlier fillet instead.
+  - A fillet that changes nothing at all is an error too.
+  - A Shell thicker than the part's corner rounds (a 2.15 mm wall on R2 corners) failed. Now it's made with sharp
+    inside corners there, as Onshape does.
+
+  Thanks to Tanops for the cases and files.
+- **No more silently broken drafts and mirror joins** (#150, cases 4–7):
+  - A Draft next to a chamfer gave an invalid solid. It's now repaired, and the drafted face is right.
+  - A Draft where the face meets mirrored fillets gave a wrong or broken solid with no error. It now says so: "The
+    draft made a broken solid here… Try the draft before the fillet / chamfer". The part is left as it was;
+    before, the failed draft could even damage it.
+  - A part joined to its mirror image had a broken face at the seam. Joins like that are now repaired.
+
+  Thanks to Tanops for the cases and files.
+- **Enter and Shift+Enter accept a feature, and fillets remember their size** (#140, #163, #164):
+  - Enter accepts the open feature even after a click in the 3D view (it only worked once you'd clicked in the
+    dialog).
+  - Shift+Enter accepts it and starts another of the same type with the same settings (sizes, options) and
+    nothing picked yet.
+  - A new Fillet or Chamfer starts with the sizes of the last one you made, as do sketch fillets and chamfers.
+    That's handy when the same radius or chamfer is used everywhere, as for CNC.
+
+  Thanks to Tanops and otaolafranc for asking.
+- **Tests no longer touch your own FreeShape settings** — they read and write a settings file of their own.
+- **A fillet or chamfer whose edges are partly gone still works** (#111) — after an earlier change (a hole moved
+  or removed), a fillet with some picked edges that no longer exist failed as a whole ("Missing edge reference").
+  Now it rounds the edges it can find, and shows in orange in the feature list, saying how many it left out. Open
+  it and the lost picks are the bold red rows, ready to take out or pick again. It only fails when none of its
+  edges are left. Thanks to otaolafranc for reporting it.
+- **Driven (reference) dimensions** (#131, #139), as in Onshape:
+  - Dimensioning a size the sketch already sets no longer locks it. The new dimension goes in **driven**: grey, it
+    shows the size and follows it, but holds nothing.
+  - Right-click a dimension to **Make driven** or **Make driving**.
+  - A driven dimension can't be typed into.
+  - A dimension that only repeats others no longer makes the sketch say "fully defined" while a size is still free.
+    The solver counted it as fixing one more freedom.
+
+  Thanks to Tanops and otaolafranc for reporting it.
 - **Angle dimensions measure the corner they're placed in** (#138) — between two lines there are two angles (say
   37° and 143°), and FreeShape always took the one between the lines' drawn directions, so typing the angle you
   meant was refused. Now it measures the corner where you put the dimension, as Onshape, and draws it as an arc
@@ -37,13 +86,15 @@
 - **Picking with touching parts, and choosing highlight colours** (#112):
   - Clicking an edge where two parts touch picks that part's edge, rather than taking out the other part's edge from
     the box.
-  - A lock (🔓) beside a selection box's ✕: locked, clicks in the view only add. A click on a picked edge's
+  - A padlock beside a selection box's ✕ (grey and open, or black and shut when locked): locked, clicks in the
+    view only add. A click on a picked edge's
     highlight then picks the next part's edge under it. The row's ✕, Delete and Clear still take picks out.
   - Right-click a selection box for **Colour each pick**: every pick gets its own colour, in its row and in the
     view.
   - A pick whose reference has been lost shows in bold red in its box.
   - Graphics preferences (the view cube's menu) has **Selected colour** and **Under the mouse colour**, with a
-    button to put the defaults back.
+    button to put the defaults back. A pick whose row in a box is under the mouse lights up in that same colour
+    (it was red), so there is one hover colour everywhere.
 
   Thanks to otaolafranc for asking.
 - **Intersect follows its face, and both show what they are** (#123) — what Intersect brings into a sketch (where a

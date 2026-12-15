@@ -1651,7 +1651,7 @@ class Viewport(QOpenGLWidget):
 
         # ---- the pick whose row in a selection box is under the mouse: over the model and the other picks
         if self.overlay_focus:
-            col = theme.REMOVE
+            col = theme.HOVER                            # (one hover colour, in the view and from a box's row: #112)
             for kind, g in self.overlay_focus:
                 if kind != "mesh" or not len(g.tris):
                     continue
@@ -3109,6 +3109,13 @@ class Viewport(QOpenGLWidget):
             return
         k = e.key()
         plain = not (e.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+        if k in (Qt.Key_Return, Qt.Key_Enter) and plain:
+            # Enter accepts the open feature, Shift+Enter accepts it and starts another (#140, #163): the dialog
+            # does that when it has the keyboard, but after a click in the view the view has it
+            owner = getattr(self.pick_handler, "__self__", None)
+            if owner is not None and hasattr(owner, "accept") and hasattr(owner, "ftype"):
+                owner.keyPressEvent(e)
+                return
         if k == Qt.Key_Space and plain and not e.isAutoRepeat():
             self.clear_selection()                       # Space: deselect all, even what is off-screen
             self.set_hover_none()

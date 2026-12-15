@@ -24,7 +24,7 @@ from ..i18n import N_, filled, tr
 from ..document import Document
 from ..assembly import AssemblyDoc
 from ..drawing import DrawingDoc
-from ..sketch import Sketch
+from ..sketch import Sketch, DIMENSIONS
 from . import theme
 from . import filedlg
 from .icons import icon
@@ -1618,7 +1618,17 @@ class MainWindow(QMainWindow):
                                 if fid not in self.doc.hidden_features]
 
     # ================================================================== feature dialogs
-    def start_feature(self, ftype, edit_fid=None):
+    REMEMBERED = ("fillet", "chamfer")             # #164: new ones start with the last one's sizes
+
+    def _remembered(self, ftype) -> dict:
+        import json
+        try:
+            got = json.loads(str(self.settings.value("last/" + ftype, "") or "{}"))
+        except (TypeError, ValueError):
+            return {}
+        return got if isinstance(got, dict) else {}
+
+    def start_feature(self, ftype, edit_fid=None, settings=None):
         if self.is_asm or self.is_dwg:
             return
         if self.mode == "simulation":
@@ -1639,6 +1649,11 @@ class MainWindow(QMainWindow):
             pre = []
         else:
             feat = self.doc.make_feature(ftype)
+            if settings is None and ftype in self.REMEMBERED:
+                settings = self._remembered(ftype)
+            for k, v in (settings or {}).items():
+                if k in feat["params"]:                      # (only settings this feature type has)
+                    feat["params"][k] = copy.deepcopy(v)
             index = self.doc.insert_index()
             is_new = True
             pre = list(self.viewport.selection)
@@ -1655,6 +1670,7 @@ class MainWindow(QMainWindow):
     def show_preview(self, feature, index, overlays):
         st, err = self.doc.preview(feature, index)
         self.preview_turned = feature.get("id") in st.turned      # a cut that went the other way (#143)
+        self.preview_warning = None if err else st.warnings.get(feature.get("id"))     # (#111)
         # what the feature makes or changes is drawn see-through while it's open, over the parts as they were before
         # it, which are what a click lands on (#109): a fillet's own round, or a copy a pattern has just made, can't
         # be picked into that feature
@@ -1708,6 +1724,10 @@ class MainWindow(QMainWindow):
                     used.add(r["sketch"])
             self.doc.hidden_features |= used
             self.doc.add_feature(f, d.index)
+            if f["type"] in self.REMEMBERED and not self.doc.errors.get(f["id"]):
+                import json
+                from .dialogs import settings_only
+                self.settings.setValue("last/" + f["type"], json.dumps(settings_only(f["params"])))
         else:
             self.doc.replace_feature(f)
         err = self.doc.errors.get(f["id"])
@@ -3814,6 +3834,18 @@ class MainWindow(QMainWindow):
             return
         m = QMenu(self)
         if self.mode == "sketch":
+            sk_ = self.sketcher
+            hov = getattr(sk_, "hover", None) if sk_ is not None else None
+            dim = next((c for c in sk_.sk.constraints if c.get("id") == hov and c.get("type") in DIMENSIONS), None) \
+                if sk_ is not None and isinstance(hov, str) else None
+            if dim is not None:                          # #131: switch a dimension between driving and driven
+                if dim.get("driven"):
+                    m.addAction(tr("Make driving"), lambda: (sk_.set_driven(dim["id"], False, self.viewport),
+                                                             self.viewport.update()))
+                else:
+                    m.addAction(tr("Make driven (reference)"), lambda: (sk_.set_driven(dim["id"], True, self.viewport),
+                                                                        self.viewport.update()))
+                m.addSeparator()
             m.addAction(tr("Normal to sketch"), self._normal_to_sketch)
             m.addAction(tr("Finish sketch"), self.finish_sketch)
             m.addAction(tr("Cancel sketch"), self.cancel_sketch)
