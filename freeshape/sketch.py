@@ -189,19 +189,45 @@ class Sketch:
         for eid, e in list(self.entities.items()):
             if any(p in pt_ids for p in self.entity_points(eid)):
                 ent_ids.add(eid)
+        their_pts = {p for eid in ent_ids if eid in self.entities for p in self.entity_points(eid)}
         for eid in ent_ids:
             self.entities.pop(eid, None)
-        # remove now-orphaned points
+        # remove the deleted curves' points that nothing else uses now — only theirs: a point standing on its own
+        # (a part's corner projected into the sketch) isn't swept away with them (#173)
         used = {ORIGIN}
         for eid in self.entities:
             used.update(self.entity_points(eid))
-        for pid in list(self.points):
+        for pid in pt_ids | their_pts:
             if pid not in used:
                 pt_ids.add(pid)
-                self.points.pop(pid)
+                self.points.pop(pid, None)
         gone = ent_ids | pt_ids | cons_ids
         self.constraints = [c for c in self.constraints
                             if c["id"] not in gone and not any(r in gone for r in c["refs"])]
+
+    def curves_at(self, pid) -> list:
+        """The curves (not point entities) that use point pid: as an end, a centre or a spline point."""
+        return [k for k, e in self.entities.items() if e["type"] != "point" and pid in self.entity_points(k)]
+
+    def split_join(self, pid) -> bool:
+        """Pull apart the curves that meet at point pid (#168: deleting their join, as deleting the Coincident in
+        Onshape): the first keeps the point — and every constraint on it — the others get a point of their own in the
+        same place. True if there was a join to split."""
+        if pid == ORIGIN or pid not in self.points:
+            return False
+        users = self.curves_at(pid)
+        if len(users) < 2:
+            return False
+        at = list(self.points[pid])
+        for eid in users[1:]:
+            e = self.entities[eid]
+            q = self.add_point(*at)
+            for k in POINT_KEYS:
+                if e.get(k) == pid:
+                    e[k] = q
+            if "pts" in e:
+                e["pts"] = [q if x == pid else x for x in e["pts"]]
+        return True
 
     def merge_points(self, keep, drop):
         """Replace point `drop` with `keep` everywhere (used when snapping endpoints together)."""
@@ -661,7 +687,7 @@ class Sketch:
             a, b = R
             if typ(0) != "line" and typ(1) == "line":
                 a, b = b, a
-            if typ(0) == "line":
+            if ents[a]["type"] == "line":      # (after the swap: the circle picked first was quietly ignored, #167)
                 l1, l2 = ents[a]["p1"], ents[a]["p2"]
                 cc = ents[b]["c"]
 

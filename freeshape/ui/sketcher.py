@@ -22,6 +22,8 @@ from .. import sketch_ops as OPS
 from .. import sketch_links as LINKS
 from ..i18n import tr
 
+JOIN = "join:"          # a badge id for where curves meet at one point (deleting it pulls them apart, #168)
+
 DRAW_TOOLS = {"line", "line_mid", "rect", "center_rect", "rect3", "hexagon", "polygon", "polygon_out", "circle", "arc3", "arc_center", "arc_tan", "conic", "point", "spline", "spline_cp", "ellipse", "ellipse_arc", "text"}
 
 NORMAL_CURVES = ("circle", "arc", "ellipse", "ellipse_arc")    # what Normal (or Perpendicular) takes with a line
@@ -1374,6 +1376,7 @@ class Sketcher:
             self._move_paste(uv)
             return True
         self._mouse_move(vp, x, y, e)
+        self._show_source(vp)
         if self.tool in PATTERN_TOOLS and self.selection:
             return True                                      # (what to do next follows the mouse)
         if (self.tool in self.PASSIVE_TOOLS and not self._placing()) or self.tool in CONSTRAINT_TOOLS:
@@ -1381,6 +1384,7 @@ class Sketcher:
         return True
 
     def _mouse_move(self, vp, x, y, e):
+        self._mouse_xy = (x, y)
         self._snap_disabled = bool(e is not None and e.modifiers() & Qt.ShiftModifier) and (
             self.tool in DRAW_TOOLS | {"slot"} or self._placing())
         anchor = None
@@ -1410,6 +1414,8 @@ class Sketcher:
                 ("point",) if self.tool in ("sk_fillet", "sk_chamfer") else
                 ("entity",) if self.tool in ("offset", "sk_split", "sk_extend") else ("point", "entity"))
             self.hover = self._id_of(self.hit(vp, x, y, kinds))
+            if self.tool == "select" and self.hover in self.sk.entities and self._in_badge_zone():
+                self.hover = None                 # on the way to a point's badge, not to its curve (#168)
         else:
             self.hover = None
         if self.tool == "select":
@@ -1566,8 +1572,27 @@ class Sketcher:
     def delete_selection(self):
         if not self.selection:
             return
+        sk = self.sk
+        # as Onshape (#168, #170): a curve's end or centre point isn't deleted (nor the curve with it) — its
+        # constraints go one by one, by their badges (hover the point to see them); a join's badge pulls apart the
+        # curves that meet there. Points of their own (the Point tool) are deleted as before.
+        joins = [i[len(JOIN):] for i in self.selection if isinstance(i, str) and i.startswith(JOIN)]
+        ends = [i for i in self.selection if i in sk.points and i != ORIGIN and sk.curves_at(i)]
+        rest = [i for i in self.selection if i not in ends and not (isinstance(i, str) and i.startswith(JOIN))]
         self.push_undo()
-        self.sk.delete(self._with_whole_links(self.selection))
+        changed = False
+        for pid in joins:
+            changed |= sk.split_join(pid)
+        if rest:
+            sk.delete(self._with_whole_links(rest))
+            changed = True
+        if not changed:
+            self.undo_stack.pop()
+            vp = getattr(self, "_last_vp", None)
+            if vp is not None:
+                self._flash(vp, tr("A curve's end can't be deleted on its own — to remove a constraint, select its "
+                                   "badge (hover the point to see them); to delete the curve, select the curve"))
+            return
         self.selection = []
         self.changed(True)
 
@@ -1575,8 +1600,18 @@ class Sketcher:
         """A projected / intersected curve's fixes share one badge (#161): what they have in common."""
         import json
         src = c.get("src") if isinstance(c, dict) else None
-        if c.get("type") != "fix" or not isinstance(src, dict):
+        if c.get("type") != "fix":
             return None
+        if not isinstance(src, dict):
+            # a curve fixed with the Fix tool (a fix on each of its points): one badge too, on the curve (#161)
+            ent = self._link_entity(c)
+            e = self.sk.entities.get(ent)
+            if e is None or e["type"] == "point":
+                return None
+            fixed = {k["refs"][0] for k in self.sk.constraints
+                     if k.get("type") == "fix" and k.get("refs") and not isinstance(k.get("src"), dict)}
+            pts = [q for q in self.sk.entity_points(ent) if q != ORIGIN]
+            return ("fix", ent) if pts and all(q in fixed for q in pts) else None
         return (src.get("of", "use"), json.dumps(src.get("ref"), sort_keys=True), src.get("piece"),
                 self._link_entity(c))
 
@@ -1592,6 +1627,58 @@ class Sketcher:
                     return k
                 best = best or k
         return best
+
+    # set by the main window when the sketch opens (#123): a part's name ("Part 1 (Extrude 1)"), and the model
+    # edge / face a reference names, in the model as it is before the sketch — None when they can't be found
+    source_name = None
+    source_shape = None
+
+    def _link_text(self, c) -> str:
+        """What a projected / intersected badge says under the mouse: where it comes from, and that it follows it."""
+        src = c.get("src") or {}
+        ref = src.get("ref") or {}
+        name = None
+        if callable(self.source_name) and ref.get("part"):
+            try:
+                name = self.source_name(ref["part"])
+            except Exception:
+                name = None
+        part = name or tr("a part")
+        if src.get("of") == "intersect":
+            if ref.get("whole"):
+                return tr("Where {part} crosses the sketch — it moves with it").format(part=part)
+            return tr("Where a face of {part} crosses the sketch — it moves with that face").format(part=part)
+        return tr("Projected from an edge of {part} — it moves with that edge").format(part=part)
+
+    def _show_source(self, vp):
+        """With the mouse on a projected / intersected badge, its edge (or face) lights up in the model (#123)."""
+        c = next((k for k in self.sk.constraints if k.get("id") == self.hover), None) \
+            if isinstance(self.hover, str) else None
+        src = c.get("src") if c is not None and c.get("type") == "fix" else None
+        want = None
+        if isinstance(src, dict) and callable(self.source_shape):
+            import json
+            want = json.dumps([src.get("of"), src.get("ref")], sort_keys=True)
+            if want != getattr(self, "_src_key", None):
+                geo = []
+                try:
+                    ref = src.get("ref") or {}
+                    kind = "part" if ref.get("whole") else ("face" if src.get("of") == "intersect" else "edge")
+                    shp = self.source_shape(ref, kind)
+                    if shp is not None:
+                        if kind == "edge":
+                            geo = [("poly", np.asarray(K.discretize_edge(shp), float))]
+                        else:
+                            geo = [("mesh", K.tessellate(shp))]
+                except Exception:
+                    geo = []
+                vp.overlay_focus = geo
+                self._src_key = want
+                vp.update()
+        elif getattr(self, "_src_key", None) is not None:
+            vp.overlay_focus = []
+            self._src_key = None
+            vp.update()
 
     def _with_whole_links(self, ids):
         """A projected / intersected curve's badge picked: all its fixes go, not just one end's (#161)."""
@@ -1727,8 +1814,31 @@ class Sketcher:
                                   if not (c["type"] == other and self._hv_pair(c["refs"]) == pair)]
                 self._swing_to(pair, t)
             sk.add_constraint(t, *refs, value=val)
+        hold = self._first_pick_hold(made, picks)
+        if hold:
+            sk.solve(weights=hold)               # the first pick stays where it is (#141): the second comes to it
         self.changed(True)
         return True
+
+    HOLD_FIRST = ("equal", "parallel", "perpendicular", "concentric", "tangent")
+
+    def _first_pick_hold(self, made, picks) -> dict:
+        """As Onshape (#141): between two picked curves, Equal / Parallel / Perpendicular / Concentric / Tangent
+        change the second to suit the first — the first stays put (its points and size held hard while solving),
+        rather than both meeting half way (two circles of R5 and R10 made equal became R7.83)."""
+        if len(picks) != 2 or not any(t in self.HOLD_FIRST for t, _r, _v in made):
+            return {}
+        first = picks[0]
+        sk = self.sk
+        if first not in sk.entities:
+            return {}
+        keys = {}
+        for q in sk.entity_points(first):
+            if q != ORIGIN:
+                keys[(q, 0)] = keys[(q, 1)] = 1e4
+        if sk.entities[first]["type"] in ("circle", "ellipse", "ellipse_arc"):
+            keys[(first, "r")] = 1e4
+        return keys
 
     def _swing_to(self, pair, t):
         """Turn two points about their midpoint so they line up horizontally / vertically, keeping their distance.
@@ -3446,6 +3556,9 @@ class Sketcher:
         """What the constraint under the mouse (its badge) applies to, lit up as it is in Onshape (#162): its curves
         and points — for a projected / intersected badge, the whole curve."""
         h = self.hover
+        if isinstance(h, str) and h.startswith(JOIN):
+            pid = h[len(JOIN):]
+            return {pid, *self.sk.curves_at(pid)} if pid in self.sk.points else set()
         if not isinstance(h, str) or h in self.sk.entities or h in self.sk.points:
             return set()
         c = next((k for k in self.sk.constraints if k.get("id") == h), None)
@@ -3457,6 +3570,27 @@ class Sketcher:
             if ent is not None:
                 refs.add(ent)
         return refs
+
+    def _badge_point(self):
+        """The point whose Coincident / Point-on badges (and its join's) are shown: the one under the mouse, kept
+        while the mouse moves onto one of its badges or one of them is picked (#168)."""
+        sk = self.sk
+        h = self.hover
+        if isinstance(h, str) and h in sk.points and h != ORIGIN:
+            self._badge_pt = h
+        elif not (isinstance(h, str) and h in getattr(self, "_shown_badges", ())) and \
+                not any(i in getattr(self, "_shown_badges", ()) for i in self.selection) and \
+                not self._in_badge_zone():
+            self._badge_pt = None
+        pt = getattr(self, "_badge_pt", None)
+        return pt if pt in sk.points else None
+
+    def _in_badge_zone(self):
+        """Is the mouse between the point whose badges show and those badges? On its way from the point to a badge
+        it crosses the point's curves: the badges stay rather than go as it does (#168: they vanished, and the
+        curve lit up instead)."""
+        z, m = getattr(self, "_badge_zone", None), getattr(self, "_mouse_xy", None)
+        return self.show_constraints and z is not None and m is not None and z.contains(QPointF(*m))
 
     def _color(self, i):
         st = self.sk.status
@@ -3576,12 +3710,13 @@ class Sketcher:
                     GL.glVertex3f(*pl.to_world(u - du, v - dv))
                     GL.glVertex3f(*pl.to_world(u + du, v + dv))
             GL.glEnd()
+        lit = self._hover_refs()                      # a hovered badge's points show as big as a hovered point (#169)
         for pid, p in sk.points.items():
             if pid in virtual:
                 continue
             col = self._color(pid)
             ent_pt = any(e["type"] == "point" and e["p"] == pid for e in sk.entities.values())
-            GL.glPointSize(9 if pid in (self.hover,) or pid in self.selection else (7 if ent_pt else 5))
+            GL.glPointSize(9 if pid in (self.hover,) or pid in self.selection or pid in lit else (7 if ent_pt else 5))
             GL.glColor3f(*col)
             GL.glBegin(GL.GL_POINTS)
             GL.glVertex3f(*pl.to_world(*p))
@@ -3810,9 +3945,22 @@ class Sketcher:
             p.setFont(f2)
             slots = {}
             linked = set()
-            for c in sk.constraints:
+            shown = self._badge_point()                  # the point whose own badges show (#168)
+            extra = []
+            if shown is not None and len(sk.curves_at(shown)) >= 2:
+                extra.append({"id": JOIN + shown, "type": "coincident", "refs": [shown]})   # the join itself
+            self._shown_badges = {JOIN + shown} if extra else set()
+            for c in list(sk.constraints) + extra:
                 t = c["type"]
-                if t in DIMENSIONS or t in ("coincident", "point_on", "normal_at", "pattern", "cpattern"):
+                if t in ("coincident", "point_on"):
+                    # hidden as a rule (there'd be one at every corner): shown for the point under the mouse, or
+                    # while picked, so one can be taken away on its own
+                    if not (shown in c["refs"] or c["id"] in self.selection or c["id"] == self.hover):
+                        continue
+                    self._shown_badges.add(c["id"])
+                    if shown is not None and c["id"] != JOIN + shown:
+                        c = dict(c, refs=[shown])          # (its badge at that point)
+                elif t in DIMENSIONS or t in ("normal_at", "pattern", "cpattern"):
                     continue
                 at = c["refs"][:2]
                 key = self._link_key(c)
@@ -3844,8 +3992,7 @@ class Sketcher:
                         p.drawText(r, Qt.AlignCenter, CONSTRAINT_GLYPHS.get(look, "?"))
                     self._glyph_rects.append((r, c["id"]))
                     if c["id"] == self.hover and look != t:
-                        tip = tr("Projected: follows the part edge it came from") if look == "projected" else \
-                            tr("Intersected: follows the face it came from")
+                        tip = self._link_text(c)
                         f_tip = QFont(f2)
                         f_tip.setBold(False)
                         p.setFont(f_tip)
@@ -3857,6 +4004,16 @@ class Sketcher:
                         p.setPen(QColor("#374151"))
                         p.drawText(tr_, Qt.AlignCenter, tip)
                         p.setFont(f2)
+            # the point with its own badges, and those badges: the mouse can cross from one to the other (#168)
+            # (worked out after they're drawn: drawing them asks the last one)
+            self._badge_zone = None
+            pt_scr = self._anchor_screen(vp, shown) if shown is not None else None
+            rs = [r for r, cid in self._glyph_rects if cid in self._shown_badges]
+            if pt_scr is not None and rs:
+                zone = QRectF(pt_scr[0] - 8, pt_scr[1] - 8, 16, 16)
+                for r in rs:
+                    zone = zone.united(r)
+                self._badge_zone = zone.adjusted(-4, -4, 4, 4)
         # ---- live length readout while drawing
         if self.cursor_uv is not None:
             txt = None

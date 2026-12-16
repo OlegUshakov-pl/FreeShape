@@ -482,6 +482,18 @@ class _PickList(QListWidget):
 class _PickRowDelegate(QStyledItemDelegate):
     def paint(self, p, opt, index):
         o = QStyleOptionViewItem(opt)
+        from PySide6.QtWidgets import QStyle
+        if index.data(Qt.ForegroundRole) is not None and opt.state & QStyle.State_Selected:
+            # a lost pick's red stays red when its row is selected (#111: it turned black). The app's stylesheet
+            # sets a selected row's text colour, over any palette, so the row's selected look is drawn here and the
+            # row itself as not selected, which keeps its own red.
+            p.save()
+            p.setRenderHint(p.RenderHint.Antialiasing)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(theme.SELECTED_ROW))
+            p.drawRoundedRect(opt.rect, 3, 3)
+            p.restore()
+            o.state &= ~QStyle.State_Selected
         view = self.parent()
         if index.data(Qt.UserRole) is not None:
             o.rect.setRight(min(opt.rect.right(), view._x_rect(index.row()).left() - 1))   # the name stops short of the ×
@@ -668,10 +680,34 @@ class SelectionField(QFrame):
         b.setChecked(self.locked)
         b.triggered.connect(lambda on: self.set_locked(on))
         m.addSeparator()
+        lost = self.lost_picks()
+        r = m.addAction(tr("Remove lost picks") + (f" ({len(lost)})" if lost else ""))
+        r.triggered.connect(self.remove_lost)
+        r.setEnabled(bool(lost))
         c = m.addAction(tr("Clear selections"))
         c.triggered.connect(self.clear)
         c.setEnabled(bool(self.items))
         m.exec(at)
+
+    def lost_picks(self) -> list:
+        """The picks whose references can't be found any more (the bold red rows)."""
+        if self.broken is None:
+            return []
+        out = []
+        for i in range(len(self.items)):
+            try:
+                if self.broken(i):
+                    out.append(i)
+            except Exception:
+                pass
+        return out
+
+    def remove_lost(self):
+        """Right-click ▸ Remove lost picks (#111): take out every pick that can't be found, in one go."""
+        lost = set(self.lost_picks())
+        if lost:
+            self.items = [it for i, it in enumerate(self.items) if i not in lost]
+            self.changed.emit()
 
     def _swatch(self, i):
         from PySide6.QtGui import QIcon, QPixmap
@@ -2003,6 +2039,23 @@ class PreviewSlider(QWidget):
         return False
 
 
+class _OnResize(QObject):
+    """Calls `fn` when `widget` changes size; it goes when `owner` does."""
+
+    def __init__(self, widget, fn, owner):
+        super().__init__(owner)
+        self._fn = fn
+        widget.installEventFilter(self)
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.Resize:
+            try:
+                self._fn()
+            except RuntimeError:                    # (the dialog has gone)
+                obj.removeEventFilter(self)
+        return False
+
+
 class _ResizableFrame(QFrame):
     """A floating panel over the viewport that can be resized by dragging its right edge, bottom edge or
     bottom-right corner. Extra height goes to the selection lists (see adjustSize); the width is remembered
@@ -2028,10 +2081,37 @@ class _ResizableFrame(QFrame):
 
     def _fit(self):
         lay = self.layout()
+        sc = getattr(self, "_scroll", None)
+        if sc is not None:
+            # the settings at their full height, unless that runs the dialog past the bottom of the view: then as
+            # much as fits, and they scroll (#166). (A scroll area's own idea of its height stops at about 24
+            # lines, so it's set here.)
+            bl = self._body.layout()
+            bl.invalidate()
+            bl.activate()
+            need = self._body.sizeHint().height()
+            sc.setFixedHeight(max(need, 1))
+            if lay is not None:
+                lay.invalidate()
+                lay.activate()
+            QFrame.adjustSize(self)
+            par = self.parentWidget()
+            if par is not None:
+                room = par.height() - max(self.y(), 0) - 12
+                over = self.height() - room
+                if over > 0:
+                    sc.setFixedHeight(max(60, need - over))
         if lay is not None:
             lay.invalidate()
             lay.activate()
         QFrame.adjustSize(self)
+
+    def _refit_on_resize(self):
+        """Fit to the view again when it changes size (a window made smaller: the settings start to scroll)."""
+        par = self.parentWidget()
+        if par is None or getattr(self, "_refitter", None) is not None:
+            return
+        self._refitter = _OnResize(par, self.adjustSize, self)
 
     def adjustSize(self):
         fields = getattr(self, "fields", {})
@@ -2132,6 +2212,7 @@ class FeatureDialog(_ResizableFrame):
         self._field_errors = {}          # param key -> why the number typed in its box can't be used
         self._info_rows = []
         self.rows = []
+        self._folded = set()             # the groups (#166) folded away
         self.active_field = None
         self._mc_hover = None                            # (the face / edge / vertex under the mouse, its places)
         self._mc_lock = False
@@ -2181,18 +2262,16 @@ class FeatureDialog(_ResizableFrame):
             # outlines in the curves box instead — the same geometry
             self._move_profiles_for("solid", self.feature["params"]["creation"])
             fields_to_params(self.ftype, {k: f.items for k, f in self.fields.items()}, self.feature["params"])
-        def shown(f):                      # only boxes the current choices show (not hidden "Up to" / feature ones)
-            spec = next((sp for sp, _w in self.rows if sp.get("key") == f.key), None)
-            vis = spec.get("visible") if spec else None
-            return vis is None or bool(vis(self.feature["params"]))
-        cands = [f for f in self.fields.values() if shown(f)]
+        # only boxes the current choices show (not hidden "Up to" / feature ones, nor ones in a folded group)
+        cands = [f for f in self.fields.values() if self._field_shown(f)]
         first = next((f for f in cands if not f.items), None) or next(iter(cands), None)
         if first:
             self.activate(first)
         self._sync_visibility()
         self.schedule_preview()
-        self.adjustSize()
         self.move(12, 12)
+        self.adjustSize()
+        self._refit_on_resize()
         self.show()
 
     # ------------------------------------------------------------------ ui
@@ -2222,6 +2301,21 @@ class FeatureDialog(_ResizableFrame):
         line.setStyleSheet("color:#e3e6ea;")
         lay.addWidget(line)
         p = self.feature["params"]
+        # the settings scroll when the dialog would run off the bottom of the view (#166: a plugin feature with
+        # twenty settings on a small screen); the title, the message and the Preview slider stay put
+        from PySide6.QtWidgets import QScrollArea
+        self._body = QWidget()
+        body = QVBoxLayout(self._body)
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(6)
+        self._scroll = QScrollArea()
+        self._scroll.setWidget(self._body)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.NoFrame)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._scroll.setStyleSheet("QScrollArea { background: transparent; } "
+                                   "QScrollArea > QWidget > QWidget { background: transparent; }")
+        lay.addWidget(self._scroll)
         self._inline = []                                 # (flip spec, its arrow button) sitting in another row
         inline = {s["inline"]: s for s in self.schema if s["t"] == "flip" and s.get("inline")}
         for spec in self.schema:
@@ -2229,7 +2323,7 @@ class FeatureDialog(_ResizableFrame):
                 continue                                  # made with the row it sits in
             w = self._make_row(spec, p)
             if w is not None:
-                lay.addWidget(w)
+                body.addWidget(w)
                 self.rows.append((spec, w))
                 fs = inline.get(spec.get("key"))
                 if fs is not None and w.layout() is not None:
@@ -2260,6 +2354,7 @@ class FeatureDialog(_ResizableFrame):
         lay.addWidget(self.preview_slider)
 
     def _make_row(self, spec, p):
+        written = spec
         spec = _translated(spec)
         t = spec["t"]
         if t == "ops":
@@ -2285,6 +2380,8 @@ class FeatureDialog(_ResizableFrame):
             if spec["key"] != "op":
                 self.widgets[spec["key"]] = w
             return w
+        if t == "group":                                  # a heading that folds its settings away (#166)
+            return self._group_heading(spec, written["label"])
         if t == "split_tools":
             box = QWidget()
             v = QVBoxLayout(box)
@@ -2537,8 +2634,7 @@ class FeatureDialog(_ResizableFrame):
                 lab.setStyleSheet("color:#d93025; font-weight:600;" if txt.startswith("⚠")
                                   else "color:#2e9e44; font-weight:600;")
         for spec, w in self.rows + getattr(self, "_inline", []):
-            vis = spec.get("visible")
-            w.setVisible(True if vis is None else bool(vis(p)))
+            w.setVisible(self._row_shown(spec, p))
             if spec.get("live") and spec["t"] == "choice":
                 self._refresh_choice(spec)
         for spec, w in self.rows:                         # (after the live choices: they may have changed a setting)
@@ -2822,10 +2918,60 @@ class FeatureDialog(_ResizableFrame):
         fld.toggle(item)
 
     def _field_shown(self, f):
-        """Does the dialog show this selection box for the current choices?"""
+        """Does the dialog show this selection box for the current choices (and not folded away in a group)?"""
         spec = next((sp for sp, _w in self.rows if sp.get("key") == f.key), None)
-        vis = spec.get("visible") if spec else None
-        return vis is None or bool(vis(self.feature["params"]))
+        return spec is None or self._row_shown(spec, self.feature["params"])
+
+    def _row_shown(self, spec, p, folded=True):
+        """Is a row shown: its settings call for it, and the group it's in isn't folded. A group's heading shows
+        while any of its rows would."""
+        vis = spec.get("visible")
+        if vis is not None and not vis(p):
+            return False
+        if spec.get("t") == "group":
+            return any(self._row_shown(sp, p, folded=False) for sp, _w in self.rows
+                       if sp.get("group") == spec["key"])
+        g = spec.get("group")
+        return not (folded and g and g in self._folded)
+
+    def _group_key(self, spec):
+        return f"dialog_groups/{self.ftype}/{spec.get('written', spec['label'])}"
+
+    def _group_heading(self, spec, written):
+        """A group's heading: an arrow and its name, bold; a click folds its rows away or brings them back, and the
+        dialog remembers which way it was left for next time."""
+        from PySide6.QtCore import QSettings
+        spec = {**spec, "written": written}            # (remembered by the name as the plugin wrote it)
+        folded = QSettings("FreeShape", "FreeShape").value(self._group_key(spec), None)
+        folded = bool(spec.get("collapsed")) if folded is None else str(folded).lower() in ("true", "1")
+        if folded:
+            self._folded.add(spec["key"])
+        b = QToolButton()
+        b.setObjectName("dialogGroup")
+        b.setText(spec["label"])
+        b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        b.setArrowType(Qt.RightArrow if folded else Qt.DownArrow)
+        b.setAutoRaise(True)
+        b.setCursor(Qt.PointingHandCursor)
+        b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        b.setStyleSheet("QToolButton#dialogGroup { font-weight: 700; border: none; border-top: 1px solid #e3e6ea; "
+                        "padding: 5px 0 1px 0; text-align: left; }")
+        b.clicked.connect(lambda _=False, sp=spec, btn=b: self._toggle_group(sp, btn))
+        self.widgets[spec["key"]] = b
+        return b
+
+    def _toggle_group(self, spec, btn):
+        from PySide6.QtCore import QSettings
+        k = spec["key"]
+        folded = k not in self._folded
+        (self._folded.add if folded else self._folded.discard)(k)
+        btn.setArrowType(Qt.RightArrow if folded else Qt.DownArrow)
+        QSettings("FreeShape", "FreeShape").setValue(self._group_key(spec), folded)
+        if folded and self.active_field is not None and not self._field_shown(self.active_field):
+            nxt = self._first_visible_field()     # the box taking clicks was folded away: the next one shown does
+            if nxt is not None:
+                self.activate(nxt)
+        self._sync_visibility()
 
     def _first_visible_field(self):
         return next((f for f in self.fields.values() if self._field_shown(f)), None)
