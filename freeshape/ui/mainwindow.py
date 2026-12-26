@@ -4582,14 +4582,10 @@ class MainWindow(QMainWindow):
         return out
 
     def new_drawing(self, preselect=None):
-        """Create a Drawing tab of a part, a Part Studio or an Assembly."""
+        """Create a Drawing tab of a part, a Part Studio or an Assembly — or a blank sheet with no model."""
         self._leave_modes()
         from .drawing_ui import NewDrawingDialog
         sources = self.drawing_sources()
-        if not sources:
-            QMessageBox.information(self, APP_NAME, "Make (or open) a part or an assembly first — a drawing shows "
-                                    "one of your open Part Studios or Assemblies.")
-            return
         if preselect is None and self.doc is not None and self.doc.kind in ("studio", "assembly"):
             preselect = {"kind": self.doc.kind, "uid": self.doc.uid, "part": "*"}
             if self.doc.kind == "studio" and len(self.doc.state.parts) == 1:
@@ -4602,6 +4598,7 @@ class MainWindow(QMainWindow):
             return
         if preselect and preselect.get("exploded") and src.get("kind") == "assembly":
             src = dict(src, exploded=True)
+        blank = src.get("kind") == "blank"
         g = DrawingDoc()
         self._dwg_counter = getattr(self, "_dwg_counter", 0) + 1
         g.name = (src.get("part_name") or src.get("name") or src.get("studio_name") or f"Drawing {self._dwg_counter}")
@@ -4609,7 +4606,7 @@ class MainWindow(QMainWindow):
             g.name += " exploded"
         if src.get("flat"):
             g.name += " flat pattern"
-        g.source = dict(src)
+        g.source = None if blank else dict(src)      # a blank drawing has no model behind it
         g.sheet.update(size=dlg.size.currentData(), portrait=bool(dlg.orient.currentData()),
                        projection=dlg.proj.currentData())
         g.title.update(drawn=dlg.drawn.text().strip(), company=dlg.company.text().strip(), title=g.name)
@@ -4621,7 +4618,7 @@ class MainWindow(QMainWindow):
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             g.refresh(notify=False)
-            if dlg.views.isChecked():
+            if not blank and dlg.views.isChecked():
                 g.auto_layout()
         finally:
             QApplication.restoreOverrideCursor()
@@ -4673,7 +4670,9 @@ class MainWindow(QMainWindow):
 
     def _resolve_drawing_source(self, src):
         """The shape a drawing shows (kept as the same object while the model is unchanged, so views aren't
-        worked out again for nothing)."""
+        worked out again for nothing). A blank drawing (no source, or {"kind": "blank"}) shows nothing."""
+        if not src or not src.get("kind") or src.get("kind") == "blank":
+            return None
         cache = self.__dict__.setdefault("_dwg_shapes", {})
         if src.get("kind") == "assembly":
             asm = self._drawing_assembly(src)

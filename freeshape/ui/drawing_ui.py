@@ -581,6 +581,19 @@ class NewDrawingDialog(QDialog):
                 top.addChild(it)
                 if first is None or (preselect is not None and _same_source(src, preselect)):
                     first = it
+        # a blank drawing: an empty sheet with no model behind it (notes and the title block still work,
+        # and the file saves and reopens fine — its source stays None)
+        blank_top = QTreeWidgetItem(["No model"])
+        blank_top.setIcon(0, icon("drawing", 16))
+        self.tree.addTopLevelItem(blank_top)
+        blank_item = QTreeWidgetItem(["Blank drawing — empty sheet"])
+        blank_item.setIcon(0, icon("drawing", 16))
+        blank_src = {"kind": "blank"}
+        blank_item.setData(0, ROLE_ID, len(self._sources))
+        self._sources.append(blank_src)
+        blank_top.addChild(blank_item)
+        if first is None:
+            first = blank_item
         self.tree.expandAll()
         if first is not None:
             self.tree.setCurrentItem(first)
@@ -603,12 +616,22 @@ class NewDrawingDialog(QDialog):
         f.addRow("Company", self.company)
         lay.addLayout(f)
         lay.addWidget(self.views)
+        self.tree.currentItemChanged.connect(lambda _c, _p: self._sync_views_box())
+        self._sync_views_box()
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText("Create drawing")
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)
         self.tree.itemDoubleClicked.connect(lambda it: self.accept() if it.data(0, ROLE_ID) is not None else None)
+
+    def _sync_views_box(self):
+        """The standard views come from a model, so a blank drawing can't have them."""
+        src = self.chosen()
+        blank = src is not None and src.get("kind") == "blank"
+        self.views.setEnabled(not blank)
+        if blank:
+            self.views.setChecked(False)
 
     def chosen(self):
         it = self.tree.currentItem()
@@ -951,6 +974,10 @@ class DrawingController:
     def insert_view(self):
         doc = self.doc
         if doc is None:
+            return
+        if doc.shape is None:
+            self.flash("This is a blank drawing — there is no model to show in a view. "
+                       "Notes and the title block still work.")
             return
         dlg = ViewDialog(self.w, doc, None, new=True)
         if dlg.exec() != QDialog.Accepted:

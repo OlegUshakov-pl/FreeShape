@@ -3,6 +3,11 @@
 
 ## Unreleased
 
+- **Blank drawings — an empty sheet, with no model behind it**: in *New drawing*, under **No model**, choose
+  **Blank drawing — empty sheet**. Before, a drawing could only be made from an open Part Studio or Assembly, and
+  with none open FreeShape stopped with "Make (or open) a part or an assembly first". A blank drawing has the sheet
+  size, border and title block you pick, takes notes, and saves, reopens and exports (DXF and PDF) like any other
+  drawing. Insert view on it says there is no model to show, instead of placing an empty view.
 - **Sketches with many dimensions are quicker to work in**: in a sketch with about 50 dimensions, zooming and moving
   the view is around three times as fast, and dragging a point or line two to three times as fast, with a much
   shorter hitch when a drag starts. What a sketch is drawn with is kept until it changes, not worked out again for

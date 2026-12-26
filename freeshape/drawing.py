@@ -501,7 +501,7 @@ class DrawingDoc:
             if s.get("flat"):
                 what += " (flat pattern)"
             return f"{s.get('studio_name', 'Part Studio')} · {what}"
-        return "—"
+        return "Blank drawing (no model)"
 
     # ------------------------------------------------------------------ sheet geometry
     def sheet_size(self):
