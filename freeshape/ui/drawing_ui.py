@@ -7,7 +7,7 @@ import os
 
 import numpy as np
 from PySide6.QtCore import QMarginsF, QPointF, QRectF, QSize, QSizeF, Qt, Signal
-from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QImage, QPageLayout, QPageSize, QPainter,
+from PySide6.QtGui import (QBrush, QColor, QCursor, QFont, QFontMetricsF, QImage, QPageLayout, QPageSize, QPainter,
                            QPainterPath, QPdfWriter, QPen, QPolygonF, QTransform)
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
                                QFormLayout, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
@@ -975,10 +975,8 @@ class DrawingController:
         doc = self.doc
         if doc is None:
             return
-        if doc.shape is None:
-            self.flash("This is a blank drawing — there is no model to show in a view. "
-                       "Notes and the title block still work.")
-            return
+        if doc.shape is None and not self._attach_a_model(doc):
+            return          # cancelled, or the model couldn't be loaded: stay on the blank sheet
         dlg = ViewDialog(self.w, doc, None, new=True)
         if dlg.exec() != QDialog.Accepted:
             return
@@ -988,6 +986,105 @@ class DrawingController:
                                       "scale": dlg.scale.currentData(), "hidden": dlg.hidden.isChecked(),
                                       "tangent": dlg.tangent.isChecked(), "marks": dlg.marks.isChecked(),
                                       "label": dlg.label.text().strip()})
+
+    def _attach_a_model(self, doc):
+        """A drawing with no model (a blank sheet, or its linked model can't be found): offer the models already
+        open and opening one from a file, attach the choice as this drawing's source, and load it.
+        False if the user cancelled or it still has no shape."""
+        src = self._pick_a_model(doc)
+        if not src:
+            return False
+        doc.checkpoint()
+        doc.source = dict(src)
+        new_name = src.get("part_name") or src.get("name") or src.get("studio_name")
+        if new_name and doc.name.startswith("Drawing ") and doc.name[8:].isdigit():
+            if doc.title.get("title") == doc.name:       # still the auto-made name: follow the model
+                doc.title["title"] = new_name
+            doc.name = new_name
+        doc.refresh()
+        self.canvas.update()
+        if doc.shape is None:
+            self.flash(f"That model couldn't be loaded{': ' + doc.error if doc.error else ''}")
+            return False
+        return True
+
+    def _pick_a_model(self, doc):
+        """The source to attach: a model that's open (menu), or one opened from a file (Part Studio, Assembly,
+        STEP, BREP or STL — opened in its own tab first, then linked from here). None if cancelled."""
+        w = self.w
+        menu = QMenu(w)
+        menu.addAction("Open a model — choose one to show in this drawing").setEnabled(False)
+        by_action = {}
+        try:
+            sources = w.drawing_sources()
+        except Exception:
+            sources = []
+        for group_label, _ic, entries in sources:
+            sub = menu.addMenu(group_label)
+            for label, src in entries:
+                by_action[sub.addAction(label)] = dict(src)
+        if sources:
+            menu.addSeparator()
+        open_act = menu.addAction("Open a model file…")
+        act = self._exec_menu(menu)
+        if act is None:
+            return None
+        if act is not open_act:
+            return by_action.get(act)
+        return self._open_a_model_file(doc)
+
+    def _exec_menu(self, menu):
+        return menu.exec(QCursor.pos())
+
+    def _open_a_model_file(self, doc):
+        """Open a model file from anywhere on disk, then a source for it (the drawing's tab is restored first)."""
+        w = self.w
+        path, _ = filedlg.getOpenFileName(
+            w, "Open model", "", "Part Studios (*.fshape *.fcad);;Assemblies (*.fasm);;"
+            "STEP files (*.step *.stp);;BREP files (*.brep *.brp);;STL meshes (*.stl);;All files (*)")
+        if not path:
+            return None
+        ext = os.path.splitext(path)[1].lower()
+        if ext not in (".fshape", ".fcad", ".fasm", ".step", ".stp", ".brep", ".brp", ".stl"):
+            self.flash("Choose a model file — a Part Studio, an Assembly, or a STEP, BREP or STL file.")
+            return None
+        model = None
+        doc.dirty = True        # opening the model in a tab must not reuse (and close) this drawing's tab
+        try:
+            if ext in (".step", ".stp", ".brep", ".brp", ".stl"):
+                before = set(w.docs)
+                w.import_step_file(path)              # opens the imported part in a new tab (and switches to it)
+                new = [d for k, d in w.docs.items() if k not in before]
+                model = new[0] if new else None
+            else:
+                model = w.open_file(path)             # a Part Studio / Assembly (switches to its tab)
+        finally:
+            i = w._tab_index(doc)                     # back to this drawing, whatever was opened
+            if i >= 0:
+                w.tabs.setCurrentIndex(i)
+        if model is None or getattr(model, "kind", "") not in ("studio", "assembly"):
+            if model is not None:
+                self.flash("That file didn't open as a model.")
+            return None
+        # the same source a drawing made from this tab would carry (see MainWindow.drawing_sources)
+        src = {"kind": model.kind, "uid": model.uid,
+               "path": os.path.abspath(model.path) if getattr(model, "path", None) else None}
+        if model.kind == "assembly":
+            if not getattr(model, "instances", None):
+                self.flash(f"“{model.name}” has nothing in it yet to draw.")
+                return None
+            src["name"] = model.name
+            return src
+        parts = list(getattr(model.state, "parts", {}).values())
+        if not parts:
+            self.flash(f"“{model.name}” has no parts yet to draw.")
+            return None
+        src["studio_name"] = model.name
+        if len(parts) == 1:
+            src.update(part=parts[0].id, part_name=parts[0].name)
+        else:
+            src["part"] = "*"
+        return src
 
     def sheet_setup(self):
         doc = self.doc
