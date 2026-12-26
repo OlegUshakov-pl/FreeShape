@@ -338,6 +338,7 @@ class MainWindow(QMainWindow):
         hp.openPath.connect(self.open_any)
         hp.newStudio.connect(self._home_new_studio)
         hp.newAssembly.connect(self.new_assembly)
+        hp.newDrawing.connect(lambda: self.new_drawing())
         hp.openDialog.connect(self.open_dialog)
         hp.importStep.connect(self.import_step)
         hp.backToWork.connect(self.show_workspace)
