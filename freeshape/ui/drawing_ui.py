@@ -1164,7 +1164,7 @@ SURF_SYMBOLS = [("No treatment specified", "basic"), ("Material removal required
 
 class SurfaceFinishDialog(QDialog):
     """Surface finish settings: the value written by the symbol (a standard pick or a custom one), the symbol
-    type, whether it is mirrored to the other side, and the symbol's height on the paper."""
+    type, and the symbol's height on the paper."""
 
     def __init__(self, parent, a):
         super().__init__(parent)
@@ -1172,13 +1172,25 @@ class SurfaceFinishDialog(QDialog):
         lay = QVBoxLayout(self)
         f = QFormLayout()
         lay.addWidget(QLabel("<b>Surface finish</b>"))
-        self.value = _combo([(v, v) for v in SURF_VALUES], a.get("value", "Ra 1.6"))
-        if self.value.currentIndex() < 0:
-            self.value.addItem(str(a.get("value", "Ra 1.6")), a.get("value", "Ra 1.6"))
-            self.value.setCurrentIndex(self.value.count() - 1)
-        self.custom = QLineEdit(str(a.get("value", "Ra 1.6")))
+        stored = str(a.get("value", "Ra 1.6") or "")
+        self.value = _combo([(v, v) for v in SURF_VALUES] + [("Custom", "custom")],
+                            stored if stored in SURF_VALUES else "custom")
+        self.custom = QLineEdit("" if self.value.currentData() == "custom" else stored)
         self.custom.setPlaceholderText("e.g. Ra 1.6")
-        self.value.currentTextChanged.connect(self.custom.setText)   # picking a standard value fills the custom one
+        if self.value.currentData() == "custom":
+            self.custom.setText(stored)              # keep a non-standard value visible under "Custom"
+
+        def _fill_custom(*_a):                        # picking a standard value fills the custom one
+            if self.value.currentData() != "custom":
+                self.custom.setText(self.value.currentText())
+
+        self.value.currentIndexChanged.connect(_fill_custom)
+
+        def _on_custom_text(_t):                      # typing something other than the pick switches to "Custom"
+            if self.value.currentData() != "custom" and self.custom.text().strip() != self.value.currentText().strip():
+                self.value.setCurrentIndex(self.value.count() - 1)
+
+        self.custom.textChanged.connect(_on_custom_text)
         self.symbol = _combo(SURF_SYMBOLS, a.get("symbol", "basic"))
 
         def _value_enabled(*_a):                   # "material removal prohibited" is drawn with no value at all
@@ -1187,8 +1199,6 @@ class SurfaceFinishDialog(QDialog):
             self.custom.setEnabled(on)
         self.symbol.currentIndexChanged.connect(_value_enabled)
         _value_enabled()
-        self.mirror = QCheckBox("Mirror symbol to the other side")
-        self.mirror.setChecked(bool(a.get("mirror")))
         self.angle = QDoubleSpinBox()
         self.angle.setRange(-360.0, 360.0)
         self.angle.setDecimals(1)
@@ -1205,7 +1215,6 @@ class SurfaceFinishDialog(QDialog):
         f.addRow("Value", self.value)
         f.addRow("Custom value", self.custom)
         f.addRow("Symbol type", self.symbol)
-        f.addRow("", self.mirror)
         f.addRow("Rotation angle", self.angle)
         f.addRow("Symbol height", self.height)
         lay.addLayout(f)
@@ -1216,9 +1225,10 @@ class SurfaceFinishDialog(QDialog):
         lay.addWidget(bb)
 
     def settings(self):
-        return {"value": self.custom.text().strip() or self.value.currentText(),
+        value = self.custom.text().strip() if self.value.currentData() == "custom" else self.value.currentText().strip()
+        return {"value": value,
                 "symbol": self.symbol.currentData() or "basic",
-                "mirror": self.mirror.isChecked(), "angle": float(self.angle.value()),
+                "angle": float(self.angle.value()),
                 "height": float(self.height.value())}
 
 
