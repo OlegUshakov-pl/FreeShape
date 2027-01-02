@@ -1334,15 +1334,19 @@ def draw(name: str, p: QPainter):
         p.drawLine(QPointF(9, 28), QPointF(18, 10))
         p.drawLine(QPointF(18, 10), QPointF(28, 10))
         _text(p, "Ra", BLUE, 8, True, QRectF(15, 1, 17, 9))
-    elif name == "surf_ref":        # the advisory surface texture: the V inside parenthese (black, like the reference)
-        p.setPen(_pen(INK, 1.8))
-        for side, cx in ((-1, 6.0), (1, 26.0)):
-            pts = [QPointF(cx + side * 2.8 * math.cos(t), 17.0 + 9.0 * math.sin(t))
+    elif name == "surf_ref":        # reference surface texture: the symbol with its value, then "(tick)"
+        p.setPen(_pen(INK, 1.6))
+        p.drawLine(QPointF(2.5, 19.5), QPointF(5.0, 25.0))     # main symbol: short leg, point, long leg, arm
+        p.drawLine(QPointF(5.0, 25.0), QPointF(9.5, 12.0))
+        p.drawLine(QPointF(9.5, 12.0), QPointF(15.0, 12.0))
+        _text(p, "Ra", BLUE, 7, True, QRectF(10, 3, 11, 8))
+        for side, cx in ((-1, 17.5), (1, 27.5)):               # "(" before the tick, ")" after it
+            pts = [QPointF(cx + side * 1.7 * math.cos(t), 18.0 + 8.0 * math.sin(t))
                    for t in [-1.12 + i * (2.24 / 12.0) for i in range(13)]]
             p.drawPolyline(QPolygonF(pts))
-        # V: short leg (left), bottom point, long slanted arm (right) — black
-        p.drawLine(QPointF(10.0, 13.0), QPointF(15.5, 22.5))
-        p.drawLine(QPointF(15.5, 22.5), QPointF(22.5, 6.0))
+        p.drawLine(QPointF(19.3, 17.5), QPointF(21.5, 22.0))   # tick in the parentheses: bar, legs, tail
+        p.drawLine(QPointF(21.5, 22.0), QPointF(25.8, 13.5))
+        p.drawLine(QPointF(19.3, 17.5), QPointF(23.7, 17.5))
     elif name == "note":
         p.setPen(_pen(BLUE, 1.6))
         p.drawLine(QPointF(9, 21), QPointF(3, 28))

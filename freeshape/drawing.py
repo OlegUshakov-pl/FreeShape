@@ -2370,9 +2370,10 @@ class DrawingDoc:
         For "remove" a horizontal bar joins the short leg's top to the long leg at the same height, closing a
         triangle there while the long leg runs on past it to the arm. For "nop" a circle sits inside the V,
         tangent to both legs, and that is all: no arm and no value is written for it (the stored value is kept, so
-        switching the type back brings the text back). For "ref" the V legs are enclosed in parentheses,
-        advisory for the surface (the value is written under the V; no arm). Mirroring swaps the legs and the
-        value's side."""
+        switching the type back brings the text back). For "ref" (the general/reference indication) the
+        ordinary symbol with its arm and value under the arm is followed, past the end of the arm, by a small
+        basic symbol in parentheses — "(√)" after the value, as in "√Ra 1.6 (√)". Mirroring swaps the legs
+        and puts the parenthesised symbol on the arm's side."""
         own = a["id"]
         pos = a.get("pos")
         if isinstance(pos, (list, tuple)) and len(pos) >= 2:
@@ -2400,26 +2401,44 @@ class DrawingDoc:
         tan30 = 0.5773502691896258               # legs at 60 degrees to the surface: horizontal offset per unit height
         hs = 0.5 * h                             # short leg's height (the long leg's is h, so H2 = 2*H1)
         L = lambda p, q: out.append(("line", layer, own, tuple(p), tuple(q)))       # noqa: E731
-        if a.get("symbol", "basic") == "ref":      # reference (advisory): the V inside parentheses (like the reference sign)
-            # V: short leg (left), bottom point, long slanted arm (right) — short, point and arm in black
-            short_top = R(-sx * 0.36 * h, sy * 0.55 * h)
-            arm_top = R(sx * 0.62 * h, sy * 1.02 * h)
-            for leg_x, side in ((-0.36 * h, -1.0), (0.62 * h, 1.0)):
-                # paren on that leg's side, bowing out away from the V (mirroring with sx flips the side)
-                cx = sx * (leg_x + side * 0.24 * h)
-                pts = []
-                for t in np.linspace(-1.12, 1.12, 13):
-                    x = cx + sx * side * 0.17 * h * math.cos(t)
-                    y = sy * (0.48 * h + 0.62 * h * math.sin(t))
-                    pts.append(R(x, y))
-                out.append(("poly", layer, own, tuple(pts)))
-            L(short_top, V0)
-            L(V0, arm_top)
+        if a.get("symbol", "basic") == "ref":      # reference (general) indication: symbol + value, then "(√)"
+            # The ordinary symbol first: unequal legs, horizontal arm from the long leg's top, value under it.
             value = str(a.get("value", "Ra 1.6"))
             text_h = max(2.0, h * 0.45)
-            tpos = R(sx * 1.25 * h, sy * 0.55 * h)  # beside the sign, mirroring basic's value beside the arm
+            shelf = max(1.4 * h, 0.25 * h + len(value) * text_h * 0.62 + 0.25 * h)
+            s_top, l_top = R(-sx * tan30 * hs, sy * hs), R(sx * tan30 * h, sy * h)
+            arm_end_u = tan30 * h + shelf                       # unsigned distance out along the arm
+            L(s_top, V0)
+            L(V0, l_top)
+            L(l_top, R(sx * arm_end_u, sy * h))
+            va = "top" if sy > 0 else "bottom"                  # the value hangs under the arm, as for "basic"
+            tpos = R(sx * (tan30 * h + 0.25 * h), sy * h - sy * 0.12 * h)
             ha = "left" if sx > 0 else "right"
-            out.append(("text", layer, own, tuple(tpos), value, text_h, float(a.get("angle", 0.0) or 0.0), ha, "middle"))
+            out.append(("text", layer, own, tuple(tpos), value, text_h,
+                        float(a.get("angle", 0.0) or 0.0), ha, va))
+            # Then, past the arm's end, a small symbol in parentheses: "(" tick ")". The tick's apex sits at
+            # about the value's height; its short leg (towards the value) is closed by a bar to the long leg,
+            # which runs on up past the bar, like the little triangle in the reference sign. All `u` below are
+            # unsigned distances out along the arm (mirroring maps u -> sx*u, flipping maps v -> sy*v).
+            tick_h, tick_hs = 0.85 * h, 0.425 * h               # tick height / its short leg's height
+            apex_v = 0.30 * h                                   # tick point, about level with the value
+            apex_u = arm_end_u + 0.55 * h + tan30 * tick_hs
+            apex = R(sx * apex_u, sy * apex_v)
+            t_short = R(sx * (apex_u - tan30 * tick_hs), sy * (apex_v + tick_hs))
+            t_bar = R(sx * (apex_u + tan30 * tick_hs), sy * (apex_v + tick_hs))
+            t_long = R(sx * (apex_u + tan30 * tick_h), sy * (apex_v + tick_h))
+            L(t_short, apex)
+            L(apex, t_long)
+            L(t_short, t_bar)
+
+            def _paren(uc, bow):                                # bow -1: "(" (bows back), +1: ")" (bows out)
+                pts = [R(sx * (uc + bow * 0.17 * h * math.cos(t)),
+                         sy * (apex_v + 0.5 * tick_h + 0.58 * h * math.sin(t)))
+                       for t in np.linspace(-1.12, 1.12, 13)]
+                out.append(("poly", layer, own, tuple(pts)))
+
+            _paren(apex_u - tan30 * tick_hs - 0.30 * h, -1.0)   # "(" just before the tick's short leg
+            _paren(apex_u + tan30 * tick_h + 0.30 * h, 1.0)     # ")" just past the tick's long leg
             return
         short_top = R(-sx * tan30 * hs, sy * hs)
         long_top = R(sx * tan30 * h, sy * h)
@@ -2428,8 +2447,6 @@ class DrawingDoc:
         if a.get("symbol", "basic") == "nop":      # removal prohibited: the circle in the V, and nothing else (no arm, no value)
             r = 0.4 * hs                           # centre on the V's axis at 2r from the point, so it touches both legs
             out.append(("circle", layer, own, tuple(R(0.0, sy * 2 * r)), r))
-            return
-        if a.get("symbol", "basic") == "ref":      # (handled above) reference (advisory): the V enclosed in parentheses
             return
         value = str(a.get("value", "Ra 1.6"))
         text_h = max(2.0, h * 0.45)

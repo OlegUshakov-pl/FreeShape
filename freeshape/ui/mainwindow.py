@@ -1132,7 +1132,8 @@ class MainWindow(QMainWindow):
         self._dwg_buttons["dim"].setCheckable(True)   # lit while the Dimension tool is on, like the other buttons
         self._dwg_buttons["surf"] = self._tb(h, "surf_finish", "Surface finish — click an edge to place the symbol",
                                              lambda: d.set_tool("surf"), checkable=True)
-        self._dwg_buttons["surf_ref"] = self._tb(h, "surf_ref", "Reference surface finish — the advisory sign, "
+        self._dwg_buttons["surf_ref"] = self._tb(h, "surf_ref", "Reference surface finish — the symbol with "
+                                                                 "its Ra value followed by a tick in parentheses, "
                                                                  "click an edge to place the symbol",
                                                                  lambda: d.set_tool("surf", symbol="ref"),
                                                  checkable=True)
