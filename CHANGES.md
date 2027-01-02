@@ -3,6 +3,8 @@
 
 ## Unreleased
 
+- **Reference (advisory) surface finish in drawings**: the drawing toolbar has a **Reference surface finish** button (just right of *Surface finish*) — click an edge in a view (or an empty spot on the sheet) to place the sign: the check enclosed in parentheses, like the advisory surface finish reference. The sign is drawn in black, the value (Ra/Rz presets, or a custom text) is written beside it, and double-clicking it (or *Surface finish settings…*) opens the usual surface-finish dialog, where the value (i.e. the Ra) is changed just as for the ordinary symbol.
+
 - **A note's font, size, bold, italic and colour**: the *Note* dialog now has more than the text — pick a font
   (Arial, Times New Roman, Courier New, Verdana, Georgia, Tahoma, Helvetica or Calibri), pick a height from
   1 px to 50 px, and **B**/**I** for bold and italic, plus a colour button. Bold, italic, the font and the colour

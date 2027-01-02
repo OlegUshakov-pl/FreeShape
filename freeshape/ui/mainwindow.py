@@ -1132,6 +1132,10 @@ class MainWindow(QMainWindow):
         self._dwg_buttons["dim"].setCheckable(True)   # lit while the Dimension tool is on, like the other buttons
         self._dwg_buttons["surf"] = self._tb(h, "surf_finish", "Surface finish — click an edge to place the symbol",
                                              lambda: d.set_tool("surf"), checkable=True)
+        self._dwg_buttons["surf_ref"] = self._tb(h, "surf_ref", "Reference surface finish — the advisory sign, "
+                                                                 "click an edge to place the symbol",
+                                                                 lambda: d.set_tool("surf", symbol="ref"),
+                                                 checkable=True)
         self._dwg_buttons["note"] = self._tb(h, "note", "Note (N)", lambda: d.set_tool("note"), checkable=True)
         h.addWidget(_sep())
         self._tb(h, "bom", "Parts list — the bill of materials as a table on the sheet", d.add_parts_list)
@@ -1148,8 +1152,15 @@ class MainWindow(QMainWindow):
         return w
 
     def dwg_tool_changed(self, tool):
+        d = getattr(self, "dwg", None)
+        surf_symbol = getattr(d, "_surf_symbol", "basic") if d is not None else "basic"
         for name, b in getattr(self, "_dwg_buttons", {}).items():
-            b.setChecked(name == tool)
+            if name == "surf":
+                b.setChecked(tool == "surf" and surf_symbol != "ref")
+            elif name == "surf_ref":
+                b.setChecked(tool == "surf" and surf_symbol == "ref")
+            else:
+                b.setChecked(name == tool)
 
     def _dwg_sketch_edit_changed(self, active):
         b = getattr(self, "_dwg_close_sketch_btn", None)

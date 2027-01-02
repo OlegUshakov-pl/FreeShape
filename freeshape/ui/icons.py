@@ -1334,6 +1334,15 @@ def draw(name: str, p: QPainter):
         p.drawLine(QPointF(9, 28), QPointF(18, 10))
         p.drawLine(QPointF(18, 10), QPointF(28, 10))
         _text(p, "Ra", BLUE, 8, True, QRectF(15, 1, 17, 9))
+    elif name == "surf_ref":        # the advisory surface texture: the V inside parenthese (black, like the reference)
+        p.setPen(_pen(INK, 1.8))
+        for side, cx in ((-1, 6.0), (1, 26.0)):
+            pts = [QPointF(cx + side * 2.8 * math.cos(t), 17.0 + 9.0 * math.sin(t))
+                   for t in [-1.12 + i * (2.24 / 12.0) for i in range(13)]]
+            p.drawPolyline(QPolygonF(pts))
+        # V: short leg (left), bottom point, long slanted arm (right) — black
+        p.drawLine(QPointF(10.0, 13.0), QPointF(15.5, 22.5))
+        p.drawLine(QPointF(15.5, 22.5), QPointF(22.5, 6.0))
     elif name == "note":
         p.setPen(_pen(BLUE, 1.6))
         p.drawLine(QPointF(9, 21), QPointF(3, 28))
@@ -1634,7 +1643,7 @@ BUILTIN_NAMES = (
     "line_mid", "linear_pattern", "loft", "m_ball", "m_cylindrical", "m_fastened", "m_planar", "m_revolute",
     "m_slider", "mate", "mate_connector", "measure", "measure_value", "mirror", "move", "move_face", "nest",
     "new_folder", "normal_to", "note", "offset", "offset_surface", "origin", "part", "pdf", "plane", "plugin",
-    "surf_finish",
+    "surf_finish", "surf_ref",
     "point", "point_pattern", "plus", "polygon", "polygon_out", "proj_view", "rect", "rect3", "redo", "relation",
     "revolve", "rib", "search", "section", "section_view", "sheet", "shell", "sk_chamfer", "sk_copy",
     "sk_cpattern", "sk_extend", "sk_fillet", "sk_lpattern", "sk_mirror", "sk_scale", "sk_split", "sk_text", "sk_transform",

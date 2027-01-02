@@ -2370,7 +2370,9 @@ class DrawingDoc:
         For "remove" a horizontal bar joins the short leg's top to the long leg at the same height, closing a
         triangle there while the long leg runs on past it to the arm. For "nop" a circle sits inside the V,
         tangent to both legs, and that is all: no arm and no value is written for it (the stored value is kept, so
-        switching the type back brings the text back). Mirroring swaps the legs and the arm's side."""
+        switching the type back brings the text back). For "ref" the V legs are enclosed in parentheses,
+        advisory for the surface (the value is written under the V; no arm). Mirroring swaps the legs and the
+        value's side."""
         own = a["id"]
         pos = a.get("pos")
         if isinstance(pos, (list, tuple)) and len(pos) >= 2:
@@ -2397,14 +2399,37 @@ class DrawingDoc:
 
         tan30 = 0.5773502691896258               # legs at 60 degrees to the surface: horizontal offset per unit height
         hs = 0.5 * h                             # short leg's height (the long leg's is h, so H2 = 2*H1)
+        L = lambda p, q: out.append(("line", layer, own, tuple(p), tuple(q)))       # noqa: E731
+        if a.get("symbol", "basic") == "ref":      # reference (advisory): the V inside parentheses (like the reference sign)
+            # V: short leg (left), bottom point, long slanted arm (right) — short, point and arm in black
+            short_top = R(-sx * 0.36 * h, sy * 0.55 * h)
+            arm_top = R(sx * 0.62 * h, sy * 1.02 * h)
+            for leg_x, side in ((-0.36 * h, -1.0), (0.62 * h, 1.0)):
+                # paren on that leg's side, bowing out away from the V (mirroring with sx flips the side)
+                cx = sx * (leg_x + side * 0.24 * h)
+                pts = []
+                for t in np.linspace(-1.12, 1.12, 13):
+                    x = cx + sx * side * 0.17 * h * math.cos(t)
+                    y = sy * (0.48 * h + 0.62 * h * math.sin(t))
+                    pts.append(R(x, y))
+                out.append(("poly", layer, own, tuple(pts)))
+            L(short_top, V0)
+            L(V0, arm_top)
+            value = str(a.get("value", "Ra 1.6"))
+            text_h = max(2.0, h * 0.45)
+            tpos = R(sx * 1.25 * h, sy * 0.55 * h)  # beside the sign, mirroring basic's value beside the arm
+            ha = "left" if sx > 0 else "right"
+            out.append(("text", layer, own, tuple(tpos), value, text_h, float(a.get("angle", 0.0) or 0.0), ha, "middle"))
+            return
         short_top = R(-sx * tan30 * hs, sy * hs)
         long_top = R(sx * tan30 * h, sy * h)
-        L = lambda p, q: out.append(("line", layer, own, tuple(p), tuple(q)))       # noqa: E731
         L(short_top, V0)
         L(V0, long_top)
         if a.get("symbol", "basic") == "nop":      # removal prohibited: the circle in the V, and nothing else (no arm, no value)
             r = 0.4 * hs                           # centre on the V's axis at 2r from the point, so it touches both legs
             out.append(("circle", layer, own, tuple(R(0.0, sy * 2 * r)), r))
+            return
+        if a.get("symbol", "basic") == "ref":      # (handled above) reference (advisory): the V enclosed in parentheses
             return
         value = str(a.get("value", "Ra 1.6"))
         text_h = max(2.0, h * 0.45)

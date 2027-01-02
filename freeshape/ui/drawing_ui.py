@@ -1159,7 +1159,7 @@ class AxisDialog(QDialog):
 SURF_VALUES = ["Ra 0.1", "Ra 0.2", "Ra 0.4", "Ra 0.8", "Ra 1.6", "Ra 3.2", "Ra 6.3", "Ra 12.5",
                "Rz 6.3", "Rz 12.5", "Rz 25", "Rz 50"]
 SURF_SYMBOLS = [("No treatment specified", "basic"), ("Material removal required", "remove"),
-                ("Material removal prohibited", "nop")]
+                ("Material removal prohibited", "nop"), ("Reference (advisory)", "ref")]
 
 
 class SurfaceFinishDialog(QDialog):
@@ -1712,6 +1712,7 @@ class DrawingController:
         if getattr(self, "_bo", None) and tool != "breakout":
             self._bo_abort()             # leaving the tool (Esc, another tool…) cancels the section, unchanged
         self.tool = tool
+        self._surf_symbol = kw.get("symbol", "basic")
         self._picks = []
         self._sec_place = False
         self._sk_picks = []
@@ -1749,7 +1750,8 @@ class DrawingController:
             self.hint = f"{side.capitalize()} dimension: click an edge, a circle, or two points — then click " \
                         f"where it should go. Esc to stop."
         elif tool == "surf":
-            self.hint = "Surface finish: click a straight edge, or an empty spot on the sheet, to place the symbol. Double-click it to change its settings. Esc to stop."
+            what = "Reference" if self._surf_symbol == "ref" else "Surface finish"
+            self.hint = f"{what}: click a straight edge, or an empty spot on the sheet, to place the symbol. Double-click it to change its settings. Esc to stop."
         if tool == "projected" and self.selection and self.doc and self.doc.view(self.selection[0]):
             self._place = {"kind": "projected", "parent": self.selection[0]}
             self.hint = "Move to the side of the view and click to place the projected view (off a corner gives " \
@@ -3503,7 +3505,7 @@ class DrawingController:
         if s is None or s.get("type") != "line":
             # no straight edge under the mouse: place the symbol free on the sheet (no edge it follows)
             a = {"type": "surf", "pos": [float(P[0]), float(P[1])],
-                 "value": "Ra 1.6", "symbol": "basic", "height": 8.0}
+                 "value": "Ra 1.6", "symbol": self._surf_symbol, "height": 8.0}
             doc.add_annot(a)
             self.selection = [a["id"]]
             self.hint = "Surface finish placed. Double-click it to change its settings. Esc to stop."
@@ -3514,7 +3516,7 @@ class DrawingController:
         L2 = float(AB @ AB)
         t = float(np.clip(((P - A) @ AB) / L2, 0.0, 1.0)) if L2 > 1e-18 else 0.5
         a = {"type": "surf", "view": s["view"], "a": dict(s["p3"][0]), "b": dict(s["p3"][1]),
-             "t": t, "value": "Ra 1.6", "symbol": "basic", "height": 8.0}
+             "t": t, "value": "Ra 1.6", "symbol": self._surf_symbol, "height": 8.0}
         doc.add_annot(a)
         self.selection = [a["id"]]
         self.hint = "Surface finish placed. Click another edge for one more, or double-click it to change its settings. Esc to stop."
