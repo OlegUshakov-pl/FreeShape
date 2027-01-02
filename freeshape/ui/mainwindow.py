@@ -1138,6 +1138,10 @@ class MainWindow(QMainWindow):
                                                                  lambda: d.set_tool("surf", symbol="ref"),
                                                  checkable=True)
         self._dwg_buttons["note"] = self._tb(h, "note", "Note (N)", lambda: d.set_tool("note"), checkable=True)
+        self._dwg_buttons["arrow"] = self._tb(h, "arrow", "Arrow — drag on the sheet from the tail to the tip "
+                                                           "(or click the two ends); drag the shaft to move "
+                                                           "it, or either end to change its length",
+                                              lambda: d.set_tool("arrow"), checkable=True)
         h.addWidget(_sep())
         self._tb(h, "bom", "Parts list — the bill of materials as a table on the sheet", d.add_parts_list)
         self._dwg_buttons["balloon"] = self._tb(h, "balloon", "Balloon — click a part, then where its number goes",

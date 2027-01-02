@@ -1347,6 +1347,12 @@ def draw(name: str, p: QPainter):
         p.drawLine(QPointF(19.3, 17.5), QPointF(21.5, 22.0))   # tick in the parentheses: bar, legs, tail
         p.drawLine(QPointF(21.5, 22.0), QPointF(25.8, 13.5))
         p.drawLine(QPointF(19.3, 17.5), QPointF(23.7, 17.5))
+    elif name == "arrow":          # a free black arrow: thin shaft to the upper right, filled head at the tip
+        p.setPen(_pen(INK, 1.6))
+        p.setBrush(_pen(INK, 1.6).color())
+        tip = QPointF(6.0, 26.0)
+        p.drawLine(QPointF(27.0, 5.0), tip)
+        p.drawPolygon(QPolygonF([tip, QPointF(8.9, 17.5), QPointF(14.5, 23.1)]))
     elif name == "note":
         p.setPen(_pen(BLUE, 1.6))
         p.drawLine(QPointF(9, 21), QPointF(3, 28))
@@ -1634,7 +1640,7 @@ BADGE_ICONS = {"projected": "use", "intersected": "use_intersect"}
 # writes them all — the direction arrows (dir_normal / dir_flipped) and others no toolbar shows — and the
 # constraint glyphs
 BUILTIN_NAMES = (
-    "arc3", "arc_center", "arc_tan", "assembly", "auto_balloon", "balloon", "base_view", "bom", "boolean",
+    "arc3", "arc_center", "arc_tan", "arrow", "assembly", "auto_balloon", "balloon", "base_view", "bom", "boolean",
     "axis", "axis_circle", "axis_mid", "bounding_box", "breakout", "breakout_circle", "breakout_rect",
     "center_rect", "chamfer", "circle",
     "circular_pattern", "compound", "configs", "conic",

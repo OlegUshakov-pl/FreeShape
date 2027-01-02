@@ -3,6 +3,8 @@
 
 ## Unreleased
 
+- **Black arrow on a drawing**: the drawing toolbar has an **Arrow** button (just right of *Note*) — drag on the sheet from the tail to the tip (or click the two ends) to place a thin black shaft with a filled triangular head at the tip. Drag the shaft to move the whole arrow, or drag either end — the tail or the tip — to change its length and direction; the head follows the tip and stays the same size as a dimension arrowhead however long the shaft is made. The arrow is part of the sheet, so it prints and exports like everything else.
+
 - **Reference surface finish in drawings**: the drawing toolbar has a **Reference surface finish** button (just right of *Surface finish*) — click an edge in a view (or an empty spot on the sheet) to place the general/reference sign: the ordinary surface-finish symbol with its horizontal arm and the value (e.g. `Ra 1.6`) written under the arm, followed past the arm by a small tick in parentheses. Double-clicking it (or *Surface finish settings…*) opens the usual surface-finish dialog, where the Ra/Rz value (a preset, or a custom text) is changed just as for the ordinary symbol.
 
 - **A note's font, size, bold, italic and colour**: the *Note* dialog now has more than the text — pick a font

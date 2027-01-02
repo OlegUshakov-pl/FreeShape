@@ -648,6 +648,8 @@ class DrawingPanel(QWidget):
                 ic = "surf_finish"
             elif a["type"] == "axis":
                 label, ic = tr("Axis"), "axis"
+            elif a["type"] == "arrow":
+                label, ic = "Arrow", "arrow"
             else:
                 g = doc.dim_geometry(a)
                 label = doc.dim_text(a, g[2]) if g else "?"
@@ -1365,6 +1367,7 @@ class DrawingController:
         self._ax_picks = []        # centre-line picks for the axis tool (on views or a closed sheet sketch)
         self._ax_mode = "circle"
         self._ax_drag = None       # dragging a centre line's end to adjust its length: {"id", "start", "u", ...}
+        self._arrow_from = None    # an arrow's tail, clicked and waiting for the click that sets its tip
         self._bo = None            # broken-out section being drawn/edited: {"phase", "view", "kind", "pts", ...}
         self._sec_place = False    # a complex section's path (from a sheet sketch) is waiting for its placement click
         self._dim_orient = None    # "h"/"v" forced with H/V while placing a linear dimension (None = by placement)
@@ -1714,6 +1717,7 @@ class DrawingController:
         self.tool = tool
         self._surf_symbol = kw.get("symbol", "basic")
         self._picks = []
+        self._arrow_from = None
         self._sec_place = False
         self._sk_picks = []
         self._ax_picks = []
@@ -1741,6 +1745,9 @@ class DrawingController:
                       "then click where the enlarged view goes.",
             "balloon": "Balloon: click a part in a view, then click where its numbered balloon goes.",
             "axis": "Axis: click a round edge or a hole centre on a view (or on a closed sheet sketch).",
+            "arrow": "Arrow: drag on the sheet from where the tail should be to where it should point "
+                     "(or click the tail, then the tip). Drag an arrow's shaft to move it, or either end "
+                     "to change its length. Esc to stop.",
         }.get(tool, "")
         if tool == "dim" and self._dim_mode == "ang":
             self.hint = "Angular dimension: click two edges that aren't parallel, then click where the arc " \
@@ -1995,7 +2002,7 @@ class DrawingController:
         P = self.canvas.to_paper(x, y)
         tol = 3.0 / self.canvas.z
         for a in reversed(doc.annots):
-            if a.get("type") in ("note", "surf", "bom", "balloon", "section", "detail"):
+            if a.get("type") in ("note", "surf", "bom", "balloon", "section", "detail", "arrow"):
                 continue
             anch = doc.dim_text_anchor(a)
             if anch is None:
@@ -2273,7 +2280,14 @@ class DrawingController:
         if self.tool == "axis":
             self._axis_click(x, y, P)
             return
+        if self.tool == "arrow":
+            if self._arrow_drag_begin(x, y, P):
+                return                      # grabbed an existing arrow: move it, or stretch an end
+            self._arrow_click(x, y, P)
+            return
         if self.tool == "select" and self._axis_drag_begin(x, y, P):
+            return
+        if self.tool == "select" and self._arrow_drag_begin(x, y, P):
             return
         if self.tool in ("section", "detail"):
             self._cut_tool_click(P)
@@ -2372,6 +2386,80 @@ class DrawingController:
             self._drag = None
         self.on_changed()
 
+    @staticmethod
+    def _arrow_put(a, A, B):
+        """Store an arrow's ends (a = tail, b = tip; pos/end kept in sync for anything that reads them)."""
+        a["a"] = [float(A[0]), float(A[1])]
+        a["b"] = [float(B[0]), float(B[1])]
+        a["pos"] = list(a["a"])
+        a["end"] = list(a["b"])
+
+    def _arrow_ends(self, a):
+        A = a.get("a", a.get("pos"))
+        B = a.get("b", a.get("end"))
+        if A is None or B is None:
+            return None
+        return np.asarray(A, float), np.asarray(B, float)
+
+    def _arrow_hit(self, x, y):
+        """(arrow, mode) under the mouse — mode "a"/"b" within reach of an end (that end is dragged),
+        else "move" within reach of the shaft. None when no arrow is there. Ends outrank the shaft."""
+        doc = self.doc
+        if doc is None:
+            return None
+        P = np.asarray(self.canvas.to_paper(x, y), float)
+        z = max(self.canvas.z, 1e-9)
+        for a in reversed(doc.annots):
+            if a.get("type") != "arrow":
+                continue
+            ends = self._arrow_ends(a)
+            if ends is None:
+                continue
+            A, B = ends
+            da, db = float(np.linalg.norm(P - A)), float(np.linalg.norm(P - B))
+            if min(da, db) <= 12.0 / z:
+                return a, ("a" if da <= db else "b")
+            AB = B - A
+            L2 = float(AB @ AB)
+            t = 0.0 if L2 < 1e-18 else float(np.clip(((P - A) @ AB) / L2, 0.0, 1.0))
+            if float(np.linalg.norm(A + AB * t - P)) <= 6.0 / z:
+                return a, "move"
+        return None
+
+    def _arrow_drag_begin(self, x, y, P):
+        """Press on an arrow: grab its nearest end (to stretch it) or its shaft (to move it whole)."""
+        hit = self._arrow_hit(x, y)
+        if hit is None:
+            return False
+        a, mode = hit
+        A, B = self._arrow_ends(a)
+        self.selection = [a["id"]]
+        self._drag = {"id": a["id"], "arrow": mode, "start": np.asarray(P, float),
+                      "start_a": A.copy(), "start_b": B.copy(),
+                      "snap": self.doc._snapshot(), "moved": False}
+        self.canvas.setCursor(Qt.SizeAllCursor)
+        self.on_changed()
+        return True
+
+    def _arrow_click(self, x, y, P):
+        """Arrow tool press: the second click sets the tip of a clicked-tail arrow; otherwise the press
+        may become a drag from tail to tip (committed on release, or held as the tail on a plain click)."""
+        doc = self.doc
+        P = np.asarray(P, float)
+        if self._arrow_from is not None:
+            A = np.asarray(self._arrow_from, float)
+            if float(np.linalg.norm(P - A)) < 1.0:
+                return                      # clicked the tail again: keep waiting for the tip
+            self._arrow_from = None
+            a = {"type": "arrow"}
+            self._arrow_put(a, A, P)
+            doc.add_annot(a)
+            self.selection = [a["id"]]
+            self.hint = "Arrow placed. Drag its shaft to move it, or either end to change its length. Esc to stop."
+            self.canvas.update()
+            return
+        self._drag = {"arrow_create": True, "start": P.copy(), "from": P.copy(), "to": P.copy(), "moved": False}
+
     def _axis_drag_begin(self, x, y, P):
         """Press on a centre line: grab it to adjust its length by dragging along it. (annot, segment) nearest
         the press, or False. The grabbed half's outward direction drives the extension from then on."""
@@ -2461,6 +2549,31 @@ class DrawingController:
         if d is None or doc is None or not moved:
             return
         P = self.canvas.to_paper(x, y)
+        if d.get("arrow_create"):
+            d["moved"] = True
+            d["to"] = np.asarray(P, float)
+            self._cursor = np.asarray(P, float)
+            self.canvas.update()
+            return
+        if d.get("arrow"):
+            a = doc.annot(d["id"])
+            if a is None:
+                self._drag = None
+                return
+            P = np.asarray(P, float)
+            if d["arrow"] == "a":
+                self._arrow_put(a, P, d["start_b"])
+            elif d["arrow"] == "b":
+                self._arrow_put(a, d["start_a"], P)
+            else:                           # shaft grabbed: both ends move together
+                delta = P - d["start"]
+                self._arrow_put(a, d["start_a"] + delta, d["start_b"] + delta)
+            d["moved"] = True
+            self._cursor = P
+            doc.dirty = True
+            doc.changed(notify=False)
+            self.canvas.update()
+            return
         if d.get("title"):
             v = doc.view(d["id"])
             if v is not None:
@@ -2565,6 +2678,8 @@ class DrawingController:
         # title and cutting-line changes are applied live (no paper offset)
         if d.get("title") or d.get("cut_line"):
             return set(), (0.0, 0.0)
+        if d.get("arrow") or d.get("arrow_create"):
+            return set(), (0.0, 0.0)       # arrows are updated live (ends/shaft dragged); a new one is previewed
         # surface-finish symbols and dimension text are moved live (no delta offset)
         ann = doc.annot(d["id"])
         if ann is not None and ann.get("type") == "surf" and "pos" not in ann:
@@ -2602,6 +2717,29 @@ class DrawingController:
         d, self._drag = self._drag, None
         doc = self.doc
         if d is None or doc is None:
+            return
+        if d.get("arrow_create"):
+            if d.get("moved"):
+                A = np.asarray(d["from"], float)
+                B = np.asarray(self.canvas.to_paper(x, y), float)
+                if float(np.linalg.norm(B - A)) >= 1.0:
+                    a = {"type": "arrow"}
+                    self._arrow_put(a, A, B)
+                    doc.add_annot(a)
+                    self.selection = [a["id"]]
+                    self.hint = "Arrow placed. Drag its shaft to move it, or either end to change its length. Esc to stop."
+            else:
+                self._arrow_from = np.asarray(d["from"], float)   # a plain click: tail set, now click the tip
+                self.hint = "Arrow: click where the arrow should point. Esc to stop."
+            self.canvas.update()
+            return
+        if d.get("arrow"):
+            if d.get("moved"):
+                doc._undo.append(d["snap"])
+                doc._redo.clear()
+                doc.dirty = True
+                doc.notify()
+            self.canvas.update()
             return
         if d.get("moved"):
             a = doc.annot(d["id"])
@@ -2666,7 +2804,7 @@ class DrawingController:
             self._snap = self._find_snap(x, y)
             self.canvas.update()
             return
-        if self.tool in ("place", "projected", "note", "section", "detail", "balloon", "breakout"):
+        if self.tool in ("place", "projected", "note", "section", "detail", "balloon", "breakout", "arrow"):
             self.canvas.update()
             return
         # a section's title and cutting-line letters/arrows/ends can sit just outside the parent view's
@@ -2855,7 +2993,7 @@ class DrawingController:
             m.addAction(icon("dim", 16), tr("Dimension"), lambda: self.set_tool("dim"))
             m.addAction(tr("Delete sketch"), lambda: doc.delete([oid]))
         elif a is not None:
-            if a["type"] in ("skdim", "axis"):
+            if a["type"] in ("skdim", "axis", "arrow"):
                 m.addAction("Delete", lambda: doc.delete([oid]))
             else:
                 label = "Surface finish settings…" if a["type"] == "surf" else "Edit…"
@@ -2865,6 +3003,7 @@ class DrawingController:
             m.addAction(icon("base_view", 16), "Insert view…", self.insert_view)
             m.addAction(icon("dim", 16), "Dimension (D)", lambda: self.set_tool("dim"))
             m.addAction(icon("surf_finish", 16), "Surface finish", lambda: self.set_tool("surf"))
+            m.addAction(icon("arrow", 16), "Arrow", lambda: self.set_tool("arrow"))
             if at is not None:
                 m.addAction(icon("note", 16), "Note here…", lambda: self.add_note(at))
             m.addSeparator()
@@ -2978,8 +3117,8 @@ class DrawingController:
             dlg.apply_to(a)
             doc.changed()
             return
-        if a["type"] in ("bom", "balloon", "skdim"):
-            return                       # (a sheet sketch's dimension has no dialog: drag its text, or delete it)
+        if a["type"] in ("bom", "balloon", "skdim", "arrow"):
+            return                       # (no dialog: an arrow is moved / stretched by dragging it)
         if a["type"] == "note":
             dlg = NoteDialog(self.w, a)
             if dlg.exec() != QDialog.Accepted:
@@ -4255,6 +4394,20 @@ class DrawingController:
         if self.tool == "surf":
             if self._snap is not None and self._snap["type"] == "line":
                 self._draw_pick(p, self._snap, z, HOVER)
+        if self.tool == "arrow" and doc is not None:
+            start = end = None                       # the arrow being placed: tail -> cursor (tip)
+            d = self._drag
+            if d is not None and d.get("arrow_create") and d.get("moved"):
+                start, end = d["from"], d.get("to") or P
+            elif getattr(self, "_arrow_from", None) is not None:
+                start, end = self._arrow_from, P
+            if start is not None and end is not None and \
+                    float(np.linalg.norm(np.asarray(end, float) - np.asarray(start, float))) > 1e-9:
+                items = []
+                doc._arrow_items(items, {"id": "__preview", "type": "arrow",
+                                         "a": [float(start[0]), float(start[1])],
+                                         "b": [float(end[0]), float(end[1])]})
+                paint_groups(p, build_groups(items), z, override=QColor(ACCENT))
         if self.tool == "axis":
             for pk in self._ax_picks:
                 if pk.get("snap") is not None:

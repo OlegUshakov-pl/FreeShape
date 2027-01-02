@@ -1836,6 +1836,8 @@ class DrawingDoc:
                     self._note_items(lst, a)
                 elif a["type"] == "surf":
                     self._surf_items(lst, a)
+                elif a["type"] == "arrow":
+                    self._arrow_items(lst, a)
                 elif a["type"] == "bom":
                     if self.bom:
                         self._bom_items(lst, a)
@@ -2464,6 +2466,34 @@ class DrawingDoc:
             tpos, ha = R(-tan30 * h - 0.25 * h, sy * h - sy * 0.12 * h), "right"
         out.append(("text", layer, own, tuple(tpos), value, text_h, text_ang, ha, va))
 
+    def _arrow_items(self, out, a):
+        """A free black arrow on the sheet: a thin shaft from its tail to its tip, with a filled triangular
+        head at the tip. Ends are stored as `a` (tail) and `b` (tip) in paper coordinates (`pos`/`end` are
+        kept in sync as aliases when the arrow is made or dragged). The head is the same size as a dimension
+        arrowhead (ARROW_L x ARROW_W) however long the shaft is: dragging an end changes the length only."""
+        raw_a = a.get("a", a.get("pos"))
+        raw_b = a.get("b", a.get("end"))
+        if raw_a is None or raw_b is None:
+            return
+        try:
+            A, B = np.asarray(raw_a, float), np.asarray(raw_b, float)
+        except (TypeError, ValueError):
+            return
+        if A.shape != (2,) or B.shape != (2,):
+            return
+        L = float(np.linalg.norm(B - A))
+        if L < 1e-9:
+            return
+        own = a["id"]
+        d = (B - A) / L
+        n = np.array([-d[1], d[0]])
+        hl = min(float(ARROW_L), 0.6 * L)            # head length: a dimension arrowhead's, whatever the shaft
+        hw = ARROW_W * hl / ARROW_L                  # half the head's width at its base (scaled down only
+        #                                            #  on an arrow too short to carry a full-size head)
+        base = B - d * hl
+        out.append(("line", "NOTE", own, tuple(A), tuple(B)))
+        out.append(("tri", "NOTE", own, tuple(B), tuple(base + n * hw), tuple(base - n * hw)))
+
     def _note_items(self, out, a):
         lines = str(a.get("text", "")).split("\n")
         h = float(a.get("height", TEXT_H))
@@ -2950,7 +2980,7 @@ def _export_dxf_ezdxf(doc: DrawingDoc, path, full_size=False):
             out.layers.add(_sk_dxf_name(name), color=_aci_color(lay.get("color")),
                            linetype=lt if lt in out.linetypes else "Continuous")
     msp = out.modelspace()
-    dim_ids = {a["id"] for a in doc.annots if a["type"] not in ("note", "surf", "axis")}
+    dim_ids = {a["id"] for a in doc.annots if a["type"] not in ("note", "surf", "axis", "arrow")}
     align = {("left", "baseline"): TextEntityAlignment.LEFT, ("left", "bottom"): TextEntityAlignment.BOTTOM_LEFT,
              ("left", "middle"): TextEntityAlignment.MIDDLE_LEFT, ("left", "top"): TextEntityAlignment.TOP_LEFT,
              ("center", "baseline"): TextEntityAlignment.CENTER,
@@ -2981,7 +3011,7 @@ def _export_dxf_ezdxf(doc: DrawingDoc, path, full_size=False):
             t.set_placement(S(pos), align=align.get((ha, va), TextEntityAlignment.LEFT))
     # real AutoCAD dimensions: they measure the paper, so DIMLFAC turns that back into model sizes
     for a in doc.annots:
-        if a["type"] in ("note", "surf"):
+        if a["type"] in ("note", "surf", "arrow"):
             continue
         S, f, vs = mapping(a["id"])
         try:
